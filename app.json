@@ -10,7 +10,7 @@
     "ios": {
       "icon": "./assets/detours-app-icon-teal.png",
       "usesAppleSignIn": true,
-      "buildNumber": "5",
+      "buildNumber": "6",
       "supportsTablet": true,
       "appleTeamId": "3C4JL9AW97",
       "bundleIdentifier": "com.roblee.pbandb",
