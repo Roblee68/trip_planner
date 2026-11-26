@@ -1,6 +1,7 @@
 import { getAuth } from 'firebase-admin/auth';
 import { FieldPath, getFirestore, type Query } from 'firebase-admin/firestore';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
+import { deleteSocialAccount } from './social.js';
 
 async function deleteMatchingDocuments(query: Query): Promise<void> {
   while (true) {
@@ -19,6 +20,7 @@ export const deleteAccount = onCall({
   if (!uid) throw new HttpsError('unauthenticated', 'Sign in before deleting your account.');
   const db = getFirestore();
   await db.collection('scoutSubscriptions').doc(uid).delete();
+  await deleteSocialAccount(uid, true);
   await deleteMatchingDocuments(db.collection('scoutNotifications').where('uid', '==', uid));
   await deleteMatchingDocuments(db.collection('routeScoutCache').where('uid', '==', uid));
   await deleteMatchingDocuments(db.collection('destinationLookups').where('uid', '==', uid));

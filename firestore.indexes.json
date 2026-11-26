@@ -9,6 +9,14 @@
       ]
     },
     {
+      "collectionGroup": "socialRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "placeKey", "order": "ASCENDING" },
+        { "fieldPath": "eventDate", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "scoutNotifications",
       "queryScope": "COLLECTION",
       "fields": [

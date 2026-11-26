@@ -1,7 +1,7 @@
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/v2/https';
 import OpenAI from 'openai';
-import { cityId, cityKey, clockInZone, DAY, normalizeEvent, safeEventUrl, storedScoutResponse, zoneValid, type StoredEvent } from './eventRecords.js';
+import { cityId, cityKey, clockInZone, DAY, eventHasLeadTime, normalizeEvent, safeEventUrl, storedScoutResponse, zoneValid, type StoredEvent } from './eventRecords.js';
 import type { ScoutRequest, ScoutResponse } from './contracts.js';
 import { collectTorontoEvents } from './torontoEvents.js';
 import { searchedUrls } from './webDaily.js';
@@ -56,7 +56,7 @@ export async function catalogueWeekly(place: string, uid: string) {
   const categories = new Set(['classes','outdoors','theatre','music','community','arts','food','sports','markets','other']);
   return { place, checkedAt: result.checkedAt, expiresAt: result.checkedAt ? new Date(Date.parse(result.checkedAt)+DAY).toISOString() : null,
     timeZone: result.timeZone, refreshing: result.pending,
-    events: result.events.filter(event => event.eventDate <= end).map(event => ({id:event.id,title:event.title,eventDate:event.eventDate,eventTime:event.eventTime,
+    events: result.events.filter(event => event.eventDate <= end && eventHasLeadTime(event)).map(event => ({id:event.id,title:event.title,eventDate:event.eventDate,eventTime:event.eventTime,
       category:categories.has(event.category)?event.category:'other',place:event.place,sourceUrl:event.sourceUrl,sourceName:event.sourceName,timeZone:event.timeZone,imageUrl:''})) };
 }
 

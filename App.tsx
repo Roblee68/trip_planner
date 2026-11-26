@@ -3,6 +3,7 @@ import { StatusBar } from 'expo-status-bar';
 import * as Location from 'expo-location';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
+import * as Notifications from 'expo-notifications';
 import { useIncomingShare } from 'expo-sharing';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
@@ -21,15 +22,17 @@ import { interpretIntent, recommendForIntent, type DiscoveryMode } from './src/a
 import { askRemoteScout, lookupDestination, type VerifiedDestination, getScoutAllowance, type ScoutAllowance, currentScoutGuestId, ensureScoutGuestAuth, firebaseConfig, getScoutAuth, getWeeklyFeaturedAdventures, getWeeklyLocalEvents, pickToExperience, remoteScoutConfigured, scanSharedFind, type RouteSearch, type ScoutCitation, type WebIdea, type WeeklyFeaturedResponse, type WeeklyLocalResponse, type WeeklyLocalEvent } from './src/remoteScout';
 import { setLocationFix, locationFixFor } from './src/locationSession';
 import { AccountScreen } from './src/AccountScreen';
+import { SocialScreen } from './src/SocialScreen';
+import { socialConfigured } from './src/social';
 import { SettingsIcon } from './src/SettingsIcon';
 import { ArrowIcon, CalendarIcon } from './src/ArrowIcon';
 import { localStateKey, mergeGuestLocalState } from './src/account';
 import { findMentionsArea, localInputParts, mergeSelectedFinds, nextLocalMorning, orderFindsForArea, parseLocalDate, parseLocalDateTime, reminderSuggestion, safeSourceUrl, type ExtractedFind, type ImportedFind } from './src/importedFinds';
 import { addImportedFindToCalendar, keepImportedScreenshot, prepareImageForScan, removeImportedScreenshot } from './src/importActions';
-import { addDaysToDateKey, localDateKey, visibleWeeklyLocalEvents } from './src/weeklyLocal';
+import { addDaysToDateKey, eventStillUpcoming, localDateKey, visibleWeeklyLocalEvents } from './src/weeklyLocal';
 import { weeklyEventMatches, webIdeaMatches, weekInterestMatches, type WeekInterest } from './src/discoverFilter';
 
-type Tab = 'Discover' | 'This Week' | 'Now' | 'Along the Way' | 'Saved' | 'Settings';
+type Tab = 'Discover' | 'This Week' | 'Now' | 'Along the Way' | 'Saved' | 'Social' | 'Settings';
 type DiscoverMode = 'for-you' | 'search' | 'further' | 'serendipity';
 type NowFocus = 'Anything' | 'Outdoors' | 'Creative' | 'Food' | 'Unexpected';
 type RouteFocus = 'Best stop' | 'Views' | 'Food' | 'Culture' | 'Unexpected';
@@ -39,13 +42,14 @@ const STORAGE_KEY = 'pbb-local-state-v1';
 const FEATURED_STORAGE_KEY = 'pbb-weekly-featured-v2';
 const WEEKLY_LOCAL_STORAGE_PREFIX = 'pbb-weekly-local-v1-';
 const PRIVACY_POLICY_URL = 'https://tripplanner-910da.web.app/privacy';
-const tabs: Tab[] = ['Discover', 'This Week', 'Now', 'Along the Way', 'Saved', 'Settings'];
+const tabs: Tab[] = ['Discover', 'This Week', 'Now', 'Along the Way', 'Saved', ...(socialConfigured ? ['Social' as const] : [])];
 const tabBanners: Record<Tab, { image: number; kicker: string; title: string }> = {
   Discover: { image: require('./assets/original-photo-library/beginner-partner-dance.png'), kicker: 'MAKE A STORY OF IT', title: 'Find the\nunexpected.' },
   'This Week': { image: require('./assets/original-photo-library/farmers-market.png'), kicker: 'SEVEN DAYS AHEAD', title: 'Make room\nfor this week.' },
   Now: { image: require('./assets/original-photo-library/local-live-music.png'), kicker: 'RIGHT NOW', title: 'Make today\ninteresting.' },
   'Along the Way': { image: require('./assets/original-photo-library/lakeside-hiking-adventure.png'), kicker: 'A LITTLE DETOUR', title: 'Take the\nscenic turn.' },
   Saved: { image: require('./assets/original-photo-library/pottery-workshop.png'), kicker: 'YOUR SHORTLIST', title: 'Keep the\ngood ideas.' },
+  Social: { image: require('./assets/pbb-social-line-dancing.png'), kicker: 'GO TOGETHER', title: 'Find your\npeople.' },
   Settings: { image: require('./assets/original-photo-library/neighbourhood-festival.png'), kicker: 'MAKE IT YOURS', title: 'Make it\nyours.' },
 };
 
@@ -131,7 +135,7 @@ const featuredDestinations: FeaturedDestination[] = [
   },
 ];
 
-function FeaturedDestinationCard({ destination }: { destination: FeaturedDestination }) {
+function FeaturedDestinationCard({ destination, onSocial }: { destination: FeaturedDestination; onSocial?: () => void }) {
   return <View style={styles.featuredCard}>
     <ImageBackground source={adventureImage(`${destination.title} ${destination.summary}`)} style={styles.featuredPhoto} imageStyle={styles.heroImageCorners}>
       <Text style={styles.photoLabel}>AI ILLUSTRATION</Text>
@@ -144,6 +148,7 @@ function FeaturedDestinationCard({ destination }: { destination: FeaturedDestina
       <Text style={styles.featuredDetail}>{destination.timing}</Text>
       <Text style={styles.featuredPrice}>{destination.price}</Text>
       <Pressable style={[styles.action, styles.actionSmall, styles.featuredLink]} accessibilityRole="link" onPress={() => { void Linking.openURL(destination.sourceUrl); }}><Text style={styles.actionText}>Official details ↗</Text></Pressable>
+      {onSocial && <Action label="Get Social" onPress={onSocial} social small />}
     </View>
   </View>;
 }
@@ -152,8 +157,8 @@ function Pill({ label, active, onPress }: { label: string; active?: boolean; onP
   return <Pressable onPress={onPress} style={[styles.pill, active && styles.pillActive]}><Text style={[styles.pillText, active && styles.pillTextActive]}>{label}</Text></Pressable>;
 }
 
-function Action({ label, onPress, secondary, small, disabled }: { label: string; onPress: () => void; secondary?: boolean; small?: boolean; disabled?: boolean }) {
-  return <Pressable disabled={disabled} accessibilityState={{disabled:!!disabled}} onPress={onPress} style={[styles.action, secondary && styles.actionSecondary, small && styles.actionSmall, disabled && {opacity:0.45}]}><Text style={[styles.actionText, secondary && styles.actionTextSecondary]}>{label}</Text></Pressable>;
+function Action({ label, onPress, secondary, social, small, disabled }: { label: string; onPress: () => void; secondary?: boolean; social?: boolean; small?: boolean; disabled?: boolean }) {
+  return <Pressable disabled={disabled} accessibilityState={{disabled:!!disabled}} onPress={onPress} style={[styles.action, secondary && styles.actionSecondary, social && styles.actionSocial, small && styles.actionSmall, disabled && {opacity:0.45}]}><Text style={[styles.actionText, secondary && styles.actionTextSecondary, social && styles.actionTextSocial]}>{label}</Text></Pressable>;
 }
 
 function formatDate(date: string) {
@@ -218,7 +223,7 @@ function IncomingShare({ onReceive }: { onReceive: (imageUri: string | null, ima
   return null;
 }
 
-function Card({ item, saved, loved, distanceUnit, onOpen, onSave, onLove, onPass }: { item: Experience; saved: boolean; loved: boolean; distanceUnit: Preferences['distanceUnit']; onOpen: () => void; onSave: () => void; onLove: () => void; onPass: () => void }) {
+function Card({ item, saved, loved, distanceUnit, onOpen, onSave, onLove, onPass, onSocial }: { item: Experience; saved: boolean; loved: boolean; distanceUnit: Preferences['distanceUnit']; onOpen: () => void; onSave: () => void; onLove: () => void; onPass: () => void; onSocial?: () => void }) {
   const checked = item.verifiedAt ? Date.parse(item.verifiedAt) : NaN;
   const checkedRecently = Number.isFinite(checked) && checked <= Date.now() && Date.now() - checked <= 48 * 60 * 60 * 1000;
   return <View style={styles.card}>
@@ -233,6 +238,7 @@ function Card({ item, saved, loved, distanceUnit, onOpen, onSave, onLove, onPass
         <Action label="Explore" onPress={onOpen} small />
         {item.mode === 'live' && item.sourceUrl?.startsWith('https://') ? <Action label="Source ↗" onPress={() => Linking.openURL(item.sourceUrl!)} secondary small /> : null}
         <Action label={saved ? 'Saved ✓' : 'Save'} onPress={onSave} secondary small />
+        {onSocial && <Action label="Get Social" onPress={onSocial} social small />}
         <Pressable onPress={onLove} style={styles.textAction}><Text style={styles.textActionLabel}>{loved ? 'Loved ✓' : 'Love'}</Text></Pressable>
         <Pressable onPress={onPass} style={styles.textAction}><Text style={styles.textActionLabel}>Pass</Text></Pressable>
       </View>
@@ -280,11 +286,33 @@ export default function App() {
 
 function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAccountDeleted: (message: string) => void }) {
   const [tab, setTab] = useState<Tab>('Discover');
+  const [clockNow, setClockNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setClockNow(Date.now()), 60_000);
+    const listener = AppState.addEventListener('change', state => { if (state === 'active') setClockNow(Date.now()); });
+    return () => { clearInterval(timer); listener.remove(); };
+  }, []);
   const [discoverMode, setDiscoverMode] = useState<DiscoverMode>('for-you');
   const [weekInterest, setWeekInterest] = useState<WeekInterest>('All');
   const [weekDay, setWeekDay] = useState('All');
   const [weekQuery, setWeekQuery] = useState('');
   const [accountOpen, setAccountOpen] = useState(false);
+  const [socialSeed, setSocialSeed] = useState<{ title: string; eventDate: string; sourceUrl: string; eventPlace: string } | null>(null);
+  const openSocialFor = (title: string, eventDate = '', sourceUrl = '', eventPlace = '') => {
+    if (!socialConfigured) return;
+    setSocialSeed({ title, eventDate, sourceUrl, eventPlace });
+    setSelected(null);
+    setTab('Social');
+  };
+  useEffect(() => {
+    if (!socialConfigured) return;
+    const openSocial = (response: Notifications.NotificationResponse | null) => {
+      if (response?.notification.request.content.data?.pbbSocialRequestId) setTab('Social');
+    };
+    const listener = Notifications.addNotificationResponseReceivedListener(openSocial);
+    void Notifications.getLastNotificationResponseAsync().then(openSocial).catch(() => {});
+    return () => listener.remove();
+  }, []);
   const [preferences, setPreferences] = useState<Preferences>(defaultPreferences);
   const [feedback, setFeedback] = useState<Feedback>({});
   const [savedIds, setSavedIds] = useState<string[]>([]);
@@ -324,8 +352,14 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
   const [query, setQuery] = useState('');
   const [showMoreIdeas, setShowMoreIdeas] = useState(false);
   const [discoverWide, setDiscoverWide] = useState(false);
-  const [topicsOpen, setTopicsOpen] = useState(false);
+  const [topicsOpen, setTopicsOpen] = useState(true);
   const [topicGroupOpen, setTopicGroupOpen] = useState<string | null>(null);
+  const [settingsSavedMessage, setSettingsSavedMessage] = useState('');
+  const [weekRefreshEpoch, setWeekRefreshEpoch] = useState(0);
+  const [weekWebIdeas, setWeekWebIdeas] = useState<WebIdea[]>([]);
+  const [weekWebMessage, setWeekWebMessage] = useState('');
+  const [weekWebLoading, setWeekWebLoading] = useState(false);
+  const weekWebRequestId = useRef(0);
   const [customInterestText, setCustomInterestText] = useState('');
   const [customInterestMessage, setCustomInterestMessage] = useState('');
   const [currencyOpen, setCurrencyOpen] = useState(false);
@@ -379,6 +413,14 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
   const [wideScoutMessage, setWideScoutMessage] = useState('');
   const [wideLoading, setWideLoading] = useState(false);
   const [wideSearchKey, setWideSearchKey] = useState('');
+  const [tripCityQuery, setTripCityQuery] = useState('');
+  const [tripCityMatches, setTripCityMatches] = useState<VerifiedDestination[]>([]);
+  const [tripCity, setTripCity] = useState<VerifiedDestination | null>(null);
+  const [tripIdeas, setTripIdeas] = useState<WebIdea[]>([]);
+  const [tripMessage, setTripMessage] = useState('');
+  const [tripLoading, setTripLoading] = useState(false);
+  const [tripLookupBusy, setTripLookupBusy] = useState(false);
+  const tripRequestId = useRef(0);
   const [savedScoutIdeas, setSavedScoutIdeas] = useState<WebIdea[]>([]);
   const [savedScoutMessage, setSavedScoutMessage] = useState('');
   const [savedScoutLoading, setSavedScoutLoading] = useState(false);
@@ -497,7 +539,7 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
     };
     void load();
     return () => { cancelled = true; if (retryTimer) clearTimeout(retryTimer); };
-  }, [hydrated, preferences.place]);
+  }, [hydrated, preferences.place, weekRefreshEpoch]);
   useEffect(() => { if (hydrated) syncImportedReminders(importedFinds).catch(() => setImportMessage('A saved reminder could not be scheduled on this phone.')); }, [hydrated, importedFinds]);
   useEffect(() => {
     if (tab !== 'Settings') return;
@@ -511,7 +553,7 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
   useEffect(() => {
     catalog.load().then(result => setExperiences(result.items)).catch(() => setExperiences([])).finally(() => setCatalogLoading(false));
   }, []);
-  useEffect(() => { nowRequestId.current += 1; routeRequestId.current += 1; surpriseRequestId.current += 1; homeRequestId.current += 1; scoutRequestId.current += 1; wideRequestId.current += 1; savedRequestId.current += 1; setRemoteSuggestions([]); setRemoteItems([]); setHomeWebIdeas([]); setSearchWebIdeas([]); setNowIdeas([]); setNowMessage(''); setNowLoading(false); setNowSearched(false); setRouteIdeas([]); setRouteMessage(''); setRouteLoading(false); setRouteSearched(false); setHomeScoutMessage(''); setHomeScoutCitations([]); setHomeLoading(false); setWideWebIdeas([]); setWideScoutMessage(''); setWideLoading(false); setWideSearchKey(''); setSavedScoutIdeas([]); setSavedScoutMessage(''); setSavedScoutLoading(false); setSavedScoutSeed(''); setActiveRequest(null); setDiscoverWide(false); setSerendipityPick(null); setSerendipityWebPick(null); setSerendipityMessage(''); setSerendipityLoading(false); setSerendipityTried(false); }, [preferences.place, preferences.currency]);
+  useEffect(() => { nowRequestId.current += 1; routeRequestId.current += 1; surpriseRequestId.current += 1; homeRequestId.current += 1; scoutRequestId.current += 1; wideRequestId.current += 1; savedRequestId.current += 1; setRemoteSuggestions([]); setRemoteItems([]); setHomeWebIdeas([]); setSearchWebIdeas([]); setNowIdeas([]); setNowMessage(''); setNowLoading(false); setNowSearched(false); setRouteIdeas([]); setRouteMessage(''); setRouteLoading(false); setRouteSearched(false); setHomeScoutMessage(''); setHomeScoutCitations([]); setHomeLoading(false); homeScoutBusy.current = false; setWideWebIdeas([]); setWideScoutMessage(''); setWideLoading(false); setWideSearchKey(''); setSavedScoutIdeas([]); setSavedScoutMessage(''); setSavedScoutLoading(false); setSavedScoutSeed(''); setActiveRequest(null); setDiscoverWide(false); setSerendipityPick(null); setSerendipityWebPick(null); setSerendipityMessage(''); setSerendipityLoading(false); setSerendipityTried(false); }, [preferences.place, preferences.currency]);
   useEffect(() => { if (!(preferences.travelModes ?? []).includes(travelMode) || travelMode === 'plane') setTravelMode((preferences.travelModes ?? []).find(mode => mode !== 'plane') ?? 'walk'); }, [preferences.travelModes, travelMode]);
 
   const furtherRadiusKm = Math.min(500, preferences.maxDistanceKm + toKilometres(25, preferences.distanceUnit));
@@ -535,6 +577,7 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
   }, [savedItems, allItems, savedIds]);
   const ranked = useMemo(() => rankExperiences(allItems, discoverPreferences, feedback, savedIds), [allItems, discoverPreferences, feedback, savedIds]);
   const alerts = useMemo(() => opportunityAlerts(allItems, preferences, feedback, savedIds), [allItems, preferences, feedback, savedIds]);
+  const passedIdeaIds = Object.entries(feedback).filter(([, value]) => value === 'pass').map(([id]) => id).slice(0, 100);
   useEffect(() => {
     if (!hydrated || !remoteScoutConfigured || !preferences.place.includes(',') || !/^[A-Z]{3}$/.test(preferences.currency)) return;
     const scoutKey = JSON.stringify([preferences.place, preferences.currency, preferences.maxBudget, preferences.maxDistanceKm, preferences.interests, preferences.topics, preferences.travelModes, locationEpoch]);
@@ -551,7 +594,7 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
       setHomeScoutMessage('');
       setHomeScoutCitations([]);
       try {
-        const result = await askRemoteScout('Find experiences that match my saved interests and practical limits', preferences, 'balanced', undefined, undefined, false, likedExamples.map(value => value.title), true);
+        const result = await askRemoteScout('Find experiences that match my saved interests and practical limits', preferences, 'balanced', undefined, undefined, false, likedExamples.map(value => value.title), true, undefined, { excludedIds: passedIdeaIds });
         if (cancelled || requestId !== homeRequestId.current) return;
         setRemoteItems(result.picks.map(pickToExperience));
         setHomeWebIdeas((result.ideas ?? []).filter(idea => feedback[idea.id] !== 'pass'));
@@ -561,7 +604,7 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
         setAutoScoutStatus(result.mode === 'web' ? 'Your scout checked the public web.' : result.mode === 'live' ? 'Showing source-linked ideas from your area collection.' : 'Your scout found sample ideas.');
       } catch (error) {
         if (!cancelled && requestId === homeRequestId.current) setAutoScoutStatus(error instanceof Error ? `Live scout needs another try: ${error.message}` : 'Live scout needs another try.');
-      } finally { homeScoutBusy.current = false; if (requestId === homeRequestId.current) setHomeLoading(false); }
+      } finally { if (requestId === homeRequestId.current) { homeScoutBusy.current = false; setHomeLoading(false); } }
     };
     timer = setTimeout(run, 900);
     return () => { cancelled = true; clearTimeout(timer); };
@@ -590,20 +633,21 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
   const searchOpen = discoverMode === 'search';
   const activeCategory = searchOpen ? category : 'All';
   const activeQuery = searchOpen ? query.trim() : '';
-  const visible = ranked.filter(item => (activeCategory === 'All' || item.category === activeCategory) && (!activeQuery || `${item.title} ${item.category} ${item.tags.join(' ')} ${item.location}`.toLocaleLowerCase().includes(activeQuery.toLocaleLowerCase())));
+  const visible = ranked.filter(item => (savedIds.includes(item.id) || item.mode !== 'live' || eventStillUpcoming(item, new Date(clockNow))) && (activeCategory === 'All' || item.category === activeCategory) && (!activeQuery || `${item.title} ${item.category} ${item.tags.join(' ')} ${item.location}`.toLocaleLowerCase().includes(activeQuery.toLocaleLowerCase())));
   const diverse = showDiverse ? [...visible].sort((a, b) => Number(preferences.interests.includes(a.category)) - Number(preferences.interests.includes(b.category))) : visible;
   const organicItems = diverse;
   const weeklyPicks: FeaturedDestination[] = weeklyFeatured?.adventures ?? [];
   const visibleFeatured = [...weeklyPicks, ...featuredDestinations.filter(destination => !weeklyPicks.some(pick => pick.sourceUrl === destination.sourceUrl))].slice(0, 3);
-  const weeklyToday = localDateKey(new Date(), weeklyLocalFeed?.timeZone);
+  const weeklyToday = localDateKey(new Date(clockNow), weeklyLocalFeed?.timeZone);
   const weeklyEnd = addDaysToDateKey(weeklyToday, 6);
-  const weeklyAll = visibleWeeklyLocalEvents(weeklyLocalFeed?.events ?? [], weeklyToday);
+  const weeklyAll = visibleWeeklyLocalEvents(weeklyLocalFeed?.events ?? [], weeklyToday, new Date(clockNow), weeklyLocalFeed?.timeZone, [...savedWebIdeas.map(idea => idea.sourceUrl), ...importedFinds.flatMap(find => find.sourceUrl ? [find.sourceUrl] : [])]);
   const weekDates = Array.from({ length: 7 }, (_, index) => addDaysToDateKey(weeklyToday, index));
   const weeklyVisible = weeklyAll.filter(event => weeklyEventMatches(event, weekQuery, 'All') && weekInterestMatches(event, weekInterest) && (weekDay === 'All' || event.eventDate === weekDay));
   const weeklyDays = [...new Set(weeklyVisible.map(event => event.eventDate))];
-  const visibleHomeWebIdeas = homeWebIdeas.filter(idea => webIdeaMatches(idea, activeQuery, activeCategory));
-  const visibleSearchWebIdeas = searchWebIdeas.filter(idea => webIdeaMatches(idea, activeQuery, activeCategory));
-  const visibleWideWebIdeas = wideWebIdeas.filter(idea => webIdeaMatches(idea, activeQuery, activeCategory));
+  const currentIdea = (idea: WebIdea) => savedWebIdeas.some(saved => saved.id === idea.id) || eventStillUpcoming(idea, new Date(clockNow));
+  const visibleHomeWebIdeas = homeWebIdeas.filter(idea => currentIdea(idea) && webIdeaMatches(idea, activeQuery, activeCategory));
+  const visibleSearchWebIdeas = searchWebIdeas.filter(idea => currentIdea(idea) && webIdeaMatches(idea, activeQuery, activeCategory));
+  const visibleWideWebIdeas = wideWebIdeas.filter(idea => currentIdea(idea) && webIdeaMatches(idea, activeQuery, activeCategory));
   const homeOrganicItems = showMoreIdeas || searchOpen || category !== 'All' || !!query.trim() ? organicItems : organicItems.slice(0, 3);
   const drawSerendipity = async () => {
     if (serendipityLoading) return;
@@ -865,6 +909,7 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
     {find.reminderAt ? <Text style={styles.importedReminder}>◷ Reminder: {new Date(find.reminderAt).toLocaleString()}</Text> : null}
     <View style={styles.cardActions}>
       {find.sourceUrl ? <Action label="Go to post ↗" onPress={() => { void Linking.openURL(find.sourceUrl!); }} small /> : null}
+      {socialConfigured && <Action label="Get Social" onPress={() => openSocialFor(find.title, find.eventDate || '', safeSourceUrl(find.sourceUrl || '') || '', find.place)} social small />}
       <Action label="Edit / remind" onPress={() => editImportedFind(find)} secondary small />
       <Action label="Add to calendar" onPress={() => { void addImportedFindToCalendar(find).catch(error => Alert.alert('Calendar', error instanceof Error ? error.message : 'The calendar could not open.')); }} secondary small />
       <Pressable onPress={() => removeImportedFind(find)} style={styles.textAction}><Text style={styles.textActionLabel}>Remove</Text></Pressable>
@@ -923,8 +968,8 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
       }
     } finally { if (requestId === scoutRequestId.current) setScoutLoading(false); }
   };
-  const runHomeScout = async () => {
-    if (homeScoutBusy.current) return;
+  const runHomeScout = async (avoidCurrent = true) => {
+    // A manual refresh supersedes an in-flight automatic search.
     homeScoutBusy.current = true;
     const requestId = ++homeRequestId.current;
     setHomeLoading(true);
@@ -932,17 +977,61 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
     setHomeScoutMessage('');
     setHomeScoutCitations([]);
     if (!remoteScoutConfigured) { setHomeScoutMessage('Live discovery is not connected in this preview. Explore the sample ideas below.'); setHomeLoading(false); homeScoutBusy.current = false; return; }
+    if (preferences.place.split(',').filter(part => part.trim()).length < 2) { setHomeScoutMessage(`Settings has “${preferences.place.trim() || 'no place'}”. Enter a city and country separated by a comma, then refresh.`); setAutoScoutStatus('City and country needed in Settings.'); setHomeLoading(false); homeScoutBusy.current = false; return; }
     try {
-      const result = await askRemoteScout('Find current activities that match my saved interests, budget and travel preferences. Prioritize specific source-linked options I can plan soon.', preferences, 'balanced', undefined, undefined, false, likedExamples.map(value => value.title), true);
+      const excludedIds = [...new Set([...passedIdeaIds, ...(avoidCurrent ? homeWebIdeas.map(idea => idea.id) : [])])].slice(0, 100);
+      let result = await askRemoteScout('Find current activities that match my saved interests, budget and travel preferences. Prioritize specific source-linked options I can plan soon.', preferences, 'balanced', undefined, undefined, false, likedExamples.map(value => value.title), true, undefined, { excludedIds });
       if (requestId !== homeRequestId.current) return;
-      setHomeWebIdeas((result.ideas ?? []).filter(idea => feedback[idea.id] !== 'pass'));
-      setHomeScoutMessage(result.message);
+      let nextIdeas = (result.ideas ?? []).filter(idea => feedback[idea.id] !== 'pass');
+      if (avoidCurrent && result.mode === 'live' && nextIdeas.length < 5) {
+        setAutoScoutStatus('Checking public sources for more ideas…');
+        try {
+          const web = await askRemoteScout('Find fresh source-linked activities in my city that fit my selected interests. Avoid listings I passed or just saw, and show a mix of themes.', preferences, 'balanced', undefined, undefined, false, likedExamples.map(value => value.title), true, undefined, { webDiscover: true, excludedIds: [...excludedIds, ...nextIdeas.map(idea => idea.id)].slice(0, 100) });
+          const seen = new Set(nextIdeas.map(idea => idea.id));
+          nextIdeas = [...nextIdeas, ...(web.ideas ?? []).filter(idea => !seen.has(idea.id) && feedback[idea.id] !== 'pass')].slice(0, 5);
+          result = { ...web, ideas: nextIdeas, message: nextIdeas.length ? `${nextIdeas.length} source-linked ideas from the city collection and public web. Check each organizer’s details.` : web.message };
+        } catch (webError) {
+          if (!nextIdeas.length) throw webError;
+          result = { ...result, message: `${nextIdeas.length} new ideas in the city collection. The public web check needs another try.` };
+        }
+      }
+      if (requestId !== homeRequestId.current) return;
+      setHomeWebIdeas(nextIdeas.length || !avoidCurrent ? nextIdeas : homeWebIdeas.filter(idea => feedback[idea.id] !== 'pass'));
+      setHomeScoutMessage(nextIdeas.length || result.mode === 'web' || !avoidCurrent ? result.message : 'No more new source-linked ideas match your settings in this city collection. Passed ideas stay hidden.');
       setHomeScoutCitations(result.citations ?? []);
       setAutoScoutStatus(result.mode === 'web' ? 'Your scout checked the public web.' : result.mode === 'live' ? 'Showing source-linked ideas from your area collection.' : 'Your scout found sample ideas.');
       lastAutoScoutKey.current = JSON.stringify([preferences.place, preferences.currency, preferences.maxBudget, preferences.maxDistanceKm, preferences.interests, preferences.topics, preferences.travelModes, locationEpoch]);
     } catch (error) {
       if (requestId === homeRequestId.current) { setHomeScoutMessage(error instanceof Error ? `The scout is unavailable: ${error.message}` : 'The scout is unavailable. Please try again.'); setAutoScoutStatus('Live scout needs another try.'); }
-    } finally { homeScoutBusy.current = false; if (requestId === homeRequestId.current) setHomeLoading(false); }
+    } finally { if (requestId === homeRequestId.current) { homeScoutBusy.current = false; setHomeLoading(false); } }
+  };
+  const saveInterestSettings = async () => {
+    try {
+      await AsyncStorage.setItem(localStateKey(accountUid), JSON.stringify({ preferences, feedback, savedIds, savedItems, savedWebIdeas, importedFinds, likedExamples }));
+      setSettingsSavedMessage('Saved. Updating Discover and checking the Week city list.');
+      setWeekRefreshEpoch(value => value + 1);
+      weekWebRequestId.current += 1;
+      setWeekWebLoading(false);
+      setWeekWebIdeas([]);
+      setWeekWebMessage('');
+      void runHomeScout(false);
+    } catch { setSettingsSavedMessage('Could not save these settings on this phone. Please try again.'); }
+  };
+  const runWeekWebScout = async () => {
+    if (weekWebLoading) return;
+    const requestId = ++weekWebRequestId.current;
+    setWeekWebLoading(true);
+    setWeekWebMessage('');
+    try {
+      const result = await askRemoteScout('Find additional source-linked events this week in my chosen city that fit my selected interests. Include varied activities.', preferences, 'balanced', undefined, undefined, false, [], false, undefined, { week: true, excludedIds: passedIdeaIds });
+      if (requestId !== weekWebRequestId.current) return;
+      const existingSources = new Set(weeklyAll.map(event => event.sourceUrl));
+      const ideas = (result.ideas ?? []).filter(idea => feedback[idea.id] !== 'pass' && !existingSources.has(idea.sourceUrl));
+      setWeekWebIdeas(ideas);
+      setWeekWebMessage(ideas.length ? `${ideas.length} additional source-linked ${ideas.length === 1 ? 'event' : 'events'} found. Confirm details with the organizer.` : 'No additional verified events were found for this week. The city collection remains available.');
+    } catch (error) {
+      if (requestId === weekWebRequestId.current) setWeekWebMessage(error instanceof Error ? `This week’s web search is unavailable: ${error.message}` : 'This week’s web search is unavailable. Try again.');
+    } finally { if (requestId === weekWebRequestId.current) setWeekWebLoading(false); }
   };
   const runWideScout = async () => {
     if (wideLoading) return;
@@ -967,6 +1056,36 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
     } finally {
       if (requestId === wideRequestId.current) setWideLoading(false);
     }
+  };
+  const lookupTripCity = async () => {
+    const requestId = ++tripRequestId.current;
+    setTripLookupBusy(true);
+    setTripCityMatches([]);
+    setTripMessage('');
+    try {
+      const results = await lookupDestination(tripCityQuery.trim());
+      if (requestId !== tripRequestId.current) return;
+      const cities = results.filter(place => ['city', 'town', 'village', 'municipality', 'hamlet'].includes(place.kind.toLowerCase()) && !!place.country);
+      setTripCityMatches(cities);
+      if (!cities.length) setTripMessage('No city or town was verified. Try its name with a region and country.');
+    } catch (error) {
+      if (requestId === tripRequestId.current) setTripMessage(error instanceof Error ? error.message : 'City lookup is unavailable. Try again.');
+    } finally { if (requestId === tripRequestId.current) setTripLookupBusy(false); }
+  };
+  const runTripScout = async () => {
+    if (!tripCity || tripCity.label !== tripCityQuery.trim() || tripLoading) { setTripMessage('Look up and select a city first.'); return; }
+    const requestId = ++tripRequestId.current;
+    setTripLoading(true);
+    setTripIdeas([]);
+    setTripMessage('');
+    try {
+      const result = await askRemoteScout('Find source-linked events and experiences in this destination city for a future visit. Search broadly across activities.', { ...preferences, interests: [], topics: [], travelModes: [] }, 'balanced', undefined, undefined, false, [], false, tripCity);
+      if (requestId !== tripRequestId.current) return;
+      setTripIdeas((result.ideas ?? []).filter(idea => feedback[idea.id] !== 'pass').map(idea => ({ ...idea, tripOnly: true })));
+      setTripMessage(result.message);
+    } catch (error) {
+      if (requestId === tripRequestId.current) setTripMessage(error instanceof Error ? `City search is unavailable: ${error.message}` : 'City search is unavailable. Try again.');
+    } finally { if (requestId === tripRequestId.current) setTripLoading(false); }
   };
   const runNowScout = async (hours: number) => {
     const requestId = ++nowRequestId.current;
@@ -1048,7 +1167,7 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
     setFeedback(current => { const next = { ...current }; if (wasLoved) delete next[id]; else next[id] = 'love'; return next; });
     setLikedExamples(current => wasLoved ? current.filter(value => value.id !== id) : [{ id, title }, ...current.filter(value => value.id !== id)].slice(0, 12));
   };
-  const itemCard = (item: Experience) => <Card key={item.id} item={item} distanceUnit={preferences.distanceUnit} saved={savedIds.includes(item.id)} loved={feedback[item.id] === 'love'} onOpen={() => setSelected(item)} onSave={() => toggleSaved(item)} onLove={() => toggleLove(item.id, item.title)} onPass={() => { setFeedback(current => ({ ...current, [item.id]: 'pass' })); setLikedExamples(current => current.filter(value => value.id !== item.id)); setSavedIds(current => current.filter(id => id !== item.id)); setSavedItems(current => current.filter(value => value.id !== item.id)); setLastPassed({ item, wasSaved: savedIds.includes(item.id) }); }} />;
+  const itemCard = (item: Experience) => <Card key={item.id} item={item} distanceUnit={preferences.distanceUnit} saved={savedIds.includes(item.id)} loved={feedback[item.id] === 'love'} onOpen={() => setSelected(item)} onSave={() => toggleSaved(item)} onLove={() => toggleLove(item.id, item.title)} onSocial={socialConfigured ? () => openSocialFor(item.title, item.mode === 'live' ? item.startsAt.slice(0, 10) : '', item.mode === 'live' ? item.sourceUrl || '' : '', item.mode === 'live' ? item.place || '' : '') : undefined} onPass={() => { setFeedback(current => ({ ...current, [item.id]: 'pass' })); setLikedExamples(current => current.filter(value => value.id !== item.id)); setSavedIds(current => current.filter(id => id !== item.id)); setSavedItems(current => current.filter(value => value.id !== item.id)); setLastPassed({ item, wasSaved: savedIds.includes(item.id) }); }} />;
   const webIdeaCard = (idea: WebIdea, journeyDestination?: string) => {
     const saved = savedWebIdeas.some(item => item.id === idea.id);
     const venueAddress = idea.address ? `${idea.venue}, ${idea.address}` : `${idea.venue}, ${idea.place}`;
@@ -1064,8 +1183,9 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
         <Action label="Go to site ↗" onPress={() => { void Linking.openURL(idea.sourceUrl); }} small />
         <Action label={journeyDestination ? 'Check route' : 'Directions'} onPress={() => { void Linking.openURL(directions); }} secondary small />
         <Action label={saved ? 'Saved ✓' : 'Save'} onPress={() => setSavedWebIdeas(current => saved ? current.filter(item => item.id !== idea.id) : [idea, ...current].slice(0, 100))} secondary small />
+        {socialConfigured && !idea.tripOnly && <Action label="Get Social" onPress={() => openSocialFor(idea.title, idea.eventDate || '', idea.sourceUrl, idea.place)} social small />}
         <Pressable onPress={() => toggleLove(idea.id, idea.title)} style={styles.textAction}><Text style={styles.textActionLabel}>{feedback[idea.id] === 'love' ? 'Loved ✓' : 'Love'}</Text></Pressable>
-        <Pressable onPress={() => { setFeedback(current => ({ ...current, [idea.id]: 'pass' })); setLikedExamples(current => current.filter(value => value.id !== idea.id)); setHomeWebIdeas(current => current.filter(item => item.id !== idea.id)); setWideWebIdeas(current => current.filter(item => item.id !== idea.id)); setSearchWebIdeas(current => current.filter(item => item.id !== idea.id)); setNowIdeas(current => current.filter(item => item.id !== idea.id)); setRouteIdeas(current => current.filter(item => item.id !== idea.id)); setSavedScoutIdeas(current => current.filter(item => item.id !== idea.id)); setSerendipityWebPick(current => current?.id === idea.id ? null : current); setSavedWebIdeas(current => current.filter(item => item.id !== idea.id)); }} style={styles.textAction}><Text style={styles.textActionLabel}>Pass</Text></Pressable>
+        <Pressable onPress={() => { setFeedback(current => ({ ...current, [idea.id]: 'pass' })); setLikedExamples(current => current.filter(value => value.id !== idea.id)); setHomeWebIdeas(current => current.filter(item => item.id !== idea.id)); setWideWebIdeas(current => current.filter(item => item.id !== idea.id)); setWeekWebIdeas(current => current.filter(item => item.id !== idea.id)); setTripIdeas(current => current.filter(item => item.id !== idea.id)); setSearchWebIdeas(current => current.filter(item => item.id !== idea.id)); setNowIdeas(current => current.filter(item => item.id !== idea.id)); setRouteIdeas(current => current.filter(item => item.id !== idea.id)); setSavedScoutIdeas(current => current.filter(item => item.id !== idea.id)); setSerendipityWebPick(current => current?.id === idea.id ? null : current); setSavedWebIdeas(current => current.filter(item => item.id !== idea.id)); }} style={styles.textAction}><Text style={styles.textActionLabel}>Pass</Text></Pressable>
       </View>
       {idea.reason ? <Text style={styles.webReason} numberOfLines={2}>WHY IT FITS · {idea.reason}</Text> : null}
       <Text style={styles.webSummary} numberOfLines={3}>{idea.summary}</Text>
@@ -1102,7 +1222,7 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
   if (accountOpen) return <SafeAreaView style={styles.safe}><StatusBar style="dark" /><AccountScreen onClose={() => setAccountOpen(false)} onDeleted={onAccountDeleted} /></SafeAreaView>;
   return <SafeAreaView style={styles.safe}><StatusBar style="dark" />
     <IncomingShareBoundary><IncomingShare onReceive={receiveShare} /></IncomingShareBoundary>
-    <View style={styles.header}><View style={styles.brandRow}><Image source={require('./assets/pbb-mountain-mark.png')} style={styles.brandMark} accessibilityLabel="PB&B mountain explorer taking a photo" /><View style={styles.brandInfo}><Text style={styles.brand}>PB&B</Text><Text style={styles.brandSub} numberOfLines={1}>Exploring {preferences.place || 'anywhere'}</Text></View></View></View>
+    <View style={styles.header}><View style={styles.brandRow}><Image source={require('./assets/pbb-mountain-mark.png')} style={styles.brandMark} accessibilityLabel="PB&B mountain explorer taking a photo" /><View style={styles.brandInfo}><Text style={styles.brand}>PB&B</Text><Text style={styles.brandSub} numberOfLines={1}>Exploring {preferences.place || 'anywhere'}</Text></View></View><Pressable onPress={() => { setSelected(null); setTab('Settings'); }} style={[styles.headerSettings, tab === 'Settings' && styles.headerSettingsActive]} accessibilityRole="button" accessibilityLabel="Settings" accessibilityState={{ selected: tab === 'Settings' }}><SettingsIcon size={23} color={tab === 'Settings' ? '#FFFFFF' : sea} /></Pressable></View>
     <ScrollView ref={scrollRef} key={selected?.id ?? tab} style={styles.content} contentContainerStyle={styles.contentInner} keyboardShouldPersistTaps="handled">
       {!selected && <TabBanner tab={tab} />}
       {!selected && lastPassed && <View style={styles.undoBanner}><Text style={styles.undoText}>Passed on {lastPassed.item.title}</Text><Pressable onPress={undoPass}><Text style={styles.undoLink}>Undo</Text></Pressable></View>}
@@ -1116,6 +1236,7 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
         {selected.mode === 'live' && selected.sourceUrl?.startsWith('https://') ? <Action label="Check the listing source ↗" onPress={() => Linking.openURL(selected.sourceUrl!)} /> : <Text style={styles.notice}>This is a sample idea without a verified source or booking link.</Text>}
         {selected.mode === 'live' && selected.verifiedAt ? <Text style={styles.helper}>Source last checked {formatDate(selected.verifiedAt)}. Confirm current details with the organizer.</Text> : null}
         <Action label={savedIds.includes(selected.id) ? 'Remove from saved' : 'Save for later'} onPress={() => toggleSaved(selected)} />
+        {socialConfigured && <Action label="Get Social" onPress={() => openSocialFor(selected.title, selected.mode === 'live' ? selected.startsAt.slice(0, 10) : '', selected.mode === 'live' ? selected.sourceUrl || '' : '', selected.mode === 'live' ? selected.place || '' : '')} social />}
       </View> : tab === 'Discover' ? <View>
         <View style={styles.homeIntro}><View style={styles.homeIntroText}><Text style={styles.sectionKicker}>LOCAL INSPIRATION</Text><Text style={styles.homeTitle}>{`${preferences.place.split(',')[0].trim() || 'Local'} ideas.`}</Text></View><Pressable onPress={() => setTab('Settings')} style={styles.placeButton}><Text style={styles.placeButtonText}>⌖  Change place</Text></Pressable></View>
         <Text style={styles.homeLead}>Explore collected events near {preferences.place}. Choose how you want to explore.</Text>
@@ -1132,16 +1253,13 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
           }} style={[styles.discoverChoice, discoverMode === mode && styles.discoverChoiceSelected]} accessibilityRole="button" accessibilityState={{ selected: discoverMode === mode }}><Text style={[styles.discoverChoiceText, discoverMode === mode && styles.discoverChoiceTextSelected]}>{label}</Text>{mode === 'further' && <ArrowIcon direction="right" size={18} color={discoverMode === mode ? ink : sea} />}</Pressable>)}
         </View>
         {discoverMode === 'for-you' && <View>
-          <View style={styles.rowBetween}><Text style={styles.subheading}>{homeLoading ? 'Finding up to 5 ideas' : homeWebIdeas.length ? `${homeWebIdeas.length} ideas for you` : 'Found for you'}</Text><Action label={homeLoading ? 'Checking…' : 'Refresh ideas'} onPress={() => { if (!homeLoading) void runHomeScout(); }} secondary small /></View>
+          <View style={styles.rowBetween}><Text style={styles.subheading}>{homeLoading ? 'Finding up to 5 ideas' : visibleHomeWebIdeas.length ? `${visibleHomeWebIdeas.length} ideas for you` : 'Found for you'}</Text><Action label="Refresh ideas" onPress={() => { void runHomeScout(); }} secondary small /></View>
+          <Text style={styles.helper}>Refresh skips the ideas shown here. If the city collection has fewer than five new ideas, a public web search uses one daily AI action.</Text>
           {homeLoading && <Text style={styles.notice}>Finding collected events near {preferences.place}…</Text>}
           {!homeLoading && autoScoutStatus ? <Text style={styles.scoutStatus}>✦  {autoScoutStatus}</Text> : null}
-          {homeWebIdeas.length ? <><Text style={styles.webIntro}>{homeScoutMessage}</Text>{homeWebIdeas.map(idea => webIdeaCard(idea))}</> : homeScoutCitations.length ? <CitedScoutText message={homeScoutMessage} citations={homeScoutCitations} /> : !homeLoading && homeScoutMessage ? <Text style={styles.notice}>{weeklyAll.length && homeScoutMessage.startsWith('I could not find a source-linked activity') ? `No personalized picks matched this search. The Week tab has ${weeklyAll.length} source-linked ${weeklyAll.length === 1 ? 'event' : 'events'} to browse.` : homeScoutMessage}</Text> : null}
-          {!homeLoading && !homeWebIdeas.length && weeklyAll.length > 0 && <Action label={`See ${weeklyAll.length} events this week`} onPress={() => setTab('This Week')} secondary small />}
+          {visibleHomeWebIdeas.length ? <><Text style={styles.webIntro}>{homeScoutMessage}</Text>{visibleHomeWebIdeas.map(idea => webIdeaCard(idea))}</> : homeScoutCitations.length ? <CitedScoutText message={homeScoutMessage} citations={homeScoutCitations} /> : !homeLoading && homeScoutMessage ? <Text style={styles.notice}>{weeklyAll.length && homeScoutMessage.startsWith('I could not find a source-linked activity') ? `No personalized picks matched this search. The Week tab has ${weeklyAll.length} source-linked ${weeklyAll.length === 1 ? 'event' : 'events'} to browse.` : homeScoutMessage}</Text> : null}
+          {!homeLoading && !visibleHomeWebIdeas.length && weeklyAll.length > 0 && <Action label={`See ${weeklyAll.length} events this week`} onPress={() => setTab('This Week')} secondary small />}
           {alerts.length > 0 && <Pressable onPress={() => setTab('Settings')} style={styles.alertBanner}><Text style={styles.alertBannerTitle}>✦ {alerts.length} timely {alerts.length === 1 ? 'find' : 'finds'} for you</Text><Text style={styles.alertBannerBody}>See what fits your interests →</Text></Pressable>}
-          <View style={styles.featuredSection}><View style={styles.rowBetween}><Text style={styles.featuredKicker}>{weeklyPicks.length ? 'THIS WEEK’S BIG ADVENTURES' : 'WORTH THE TRIP'}</Text><Text style={styles.featuredBadge}>PB&B PICKS</Text></View>
-            <Text style={styles.featuredDisclosure}>{weeklyPicks.length >= 3 ? `Three source-linked paid adventures found ${formatDate(weeklyFeatured!.checkedAt!)}. This set stays for seven days. No organizer paid for placement; confirm prices and availability before booking.` : weeklyPicks.length ? `New source-linked paid adventures found ${formatDate(weeklyFeatured!.checkedAt!)}. PB&B picks fill the remaining cards until three weekly adventures are ready. No organizer paid for placement; confirm prices and availability before booking.` : `Real paid experiences selected by PB&B. No organizer paid for placement. Prices and availability were checked November 8, 2026; confirm them on the official page before booking.${featuredLoading ? ' Looking for this week’s new adventures…' : ''}`}</Text>
-            {visibleFeatured.map(destination => <FeaturedDestinationCard key={destination.id} destination={destination} />)}
-          </View>
           {(localExamples.length > 0 || remoteItems.length > 0) && <>
             <View style={styles.rowBetween}><Text style={styles.subheading}>{showDiverse ? 'A different direction' : localExamples.length ? 'Toronto sample ideas' : 'Local ideas for you'}</Text><Text style={styles.resultCount}>{homeOrganicItems.length} shown</Text></View>
             {catalogLoading ? <Text style={styles.notice}>Loading ideas…</Text> : homeOrganicItems.map(item => <View key={item.id}><Text style={styles.whyText}>{fitReason(item)}</Text>{itemCard(item)}</View>)}
@@ -1173,6 +1291,18 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
           <Text style={styles.lead}>Looking up to about {formatDistance(furtherRadiusKm, preferences.distanceUnit)} from {preferences.place.split(',')[0].trim() || 'your city'}.</Text>
           {wideLoading ? <Text style={styles.notice}>Looking through collected listings…</Text> : wideWebIdeas.length ? <><Text style={styles.webIntro}>{wideScoutMessage}</Text>{wideWebIdeas.map(idea => webIdeaCard(idea))}</> : wideScoutMessage ? <View style={styles.empty}><Text style={styles.emptyTitle}>No wider match yet.</Text><Text style={styles.summary}>{wideScoutMessage}</Text></View> : null}
           {!wideLoading && <Action label="Search farther again" onPress={() => { void runWideScout(); }} secondary small />}
+          <View style={styles.agentPanel}>
+            <Text style={styles.agentKicker}>✦ PLAN A VISIT</Text>
+            <Text style={styles.agentTitle}>Search another city</Text>
+            <Text style={styles.agentLead}>Choose a city or town anywhere in the world. This live search uses one daily AI action. Results can be saved for a trip; your home city stays the same.</Text>
+            <TextInput value={tripCityQuery} onChangeText={value => { tripRequestId.current += 1; setTripCityQuery(value); setTripCity(null); setTripCityMatches([]); setTripIdeas([]); setTripMessage(''); setTripLoading(false); }} placeholder="Collingwood, Ontario, Canada" placeholderTextColor="#68868B" style={styles.agentInput} returnKeyType="search" onSubmitEditing={() => { void lookupTripCity(); }} />
+            <Action label={tripLookupBusy ? 'Checking city…' : 'Look up city'} onPress={() => { void lookupTripCity(); }} disabled={tripLookupBusy || tripCityQuery.trim().length < 3} secondary small />
+            {tripCityMatches.map(place => <Pressable key={place.id} accessibilityRole="button" onPress={() => { setTripCity(place); setTripCityQuery(place.label); setTripCityMatches([]); setTripMessage(`Selected ${place.label}.`); }} style={styles.importPanel}><Text style={styles.subheading}>{place.label}</Text><Text style={styles.helper}>Use this city →</Text></Pressable>)}
+            {tripCity && <Action label={tripLoading ? 'Searching city…' : `Find events in ${tripCity.label.split(',')[0]}`} onPress={() => { void runTripScout(); }} disabled={tripLoading} />}
+            {tripMessage ? <Text style={styles.notice}>{tripMessage}</Text> : null}
+            {tripIdeas.map(idea => webIdeaCard(idea))}
+            <Text style={styles.helper}>Trip results can be saved. Week, Now and Social continue to use their own locations and availability.</Text>
+          </View>
         </View>}
         {discoverMode === 'serendipity' && <View>
           <Text style={styles.subheading}>Serendipity</Text>
@@ -1186,6 +1316,10 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
           {serendipityPick && <View><Text style={styles.whyText}>YOUR {travelMode.toUpperCase()} SURPRISE · SAMPLE IDEA</Text>{itemCard(serendipityPick)}</View>}
           {serendipityTried && !serendipityLoading && !serendipityPick && !serendipityWebPick && <Text style={styles.notice}>{serendipityMessage || `No ${travelMode} surprise has a reliable source near ${preferences.place} yet. Try another way to travel.`}</Text>}
         </View>}
+          <View style={styles.featuredSection}><View style={styles.rowBetween}><Text style={styles.featuredKicker}>{weeklyPicks.length ? 'THIS WEEK’S BIG ADVENTURES' : 'WORTH THE TRIP'}</Text><Text style={styles.featuredBadge}>PB&B PICKS</Text></View>
+            <Text style={styles.featuredDisclosure}>{weeklyPicks.length >= 3 ? `Three source-linked paid adventures found ${formatDate(weeklyFeatured!.checkedAt!)}. This set stays for seven days. No organizer paid for placement; confirm prices and availability before booking.` : weeklyPicks.length ? `New source-linked paid adventures found ${formatDate(weeklyFeatured!.checkedAt!)}. PB&B picks fill the remaining cards until three weekly adventures are ready. No organizer paid for placement; confirm prices and availability before booking.` : `Real paid experiences selected by PB&B. No organizer paid for placement. Prices and availability were checked November 8, 2026; confirm them on the official page before booking.${featuredLoading ? ' Looking for this week’s new adventures…' : ''}`}</Text>
+            {visibleFeatured.map(destination => <FeaturedDestinationCard key={destination.id} destination={destination} onSocial={socialConfigured ? () => openSocialFor(destination.title, '', destination.sourceUrl) : undefined} />)}
+          </View>
         <Text style={styles.footerNote}>Images are AI illustrations, not photos of the listed events or venues. Open official details for current information.</Text>
       </View> : tab === 'This Week' ? <View>
         <Text style={styles.sectionKicker}>SEVEN DAYS AHEAD</Text><Text style={styles.h1}>What’s on this week.</Text>
@@ -1201,14 +1335,22 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
           {weeklyLocalMessage && <Text style={styles.weekStatus}>{weeklyLocalMessage}</Text>}
           {weeklyDays.map(date => <View key={date} style={styles.weekDay}>
             <View style={styles.weekDayHeading}><Text style={styles.weekDayName}>{date === weeklyToday ? 'Today' : date === addDaysToDateKey(weeklyToday, 1) ? 'Tomorrow' : formatWeekDate(date, { weekday: 'long' })}</Text><Text style={styles.weekDayDate}>{formatWeekDate(date, { month: 'short', day: 'numeric' })}</Text></View>
-            {weeklyVisible.filter(event => event.eventDate === date).map(event => <Pressable key={event.id} style={styles.weekEvent} accessibilityRole="link" accessibilityLabel={`${event.title}, ${formatWeekDate(date, { month: 'long', day: 'numeric' })}, ${formatWeekTime(event.eventTime)}. Open source`} onPress={() => { const url = safeSourceUrl(event.sourceUrl); if (url) void Linking.openURL(url); }}>
+            {weeklyVisible.filter(event => event.eventDate === date).map(event => <View key={event.id}><Pressable style={styles.weekEvent} accessibilityRole="link" accessibilityLabel={`${event.title}, ${formatWeekDate(date, { month: 'long', day: 'numeric' })}, ${formatWeekTime(event.eventTime)}. Open source`} onPress={() => { const url = safeSourceUrl(event.sourceUrl); if (url) void Linking.openURL(url); }}>
               <WeekThumbnail event={event} />
               <View style={styles.weekEventCopy}><Text style={styles.weekCategory}>{event.category.toUpperCase()}</Text><Text style={styles.weekEventTitle} numberOfLines={2}>{event.title}</Text><Text style={styles.weekEventMeta}>{formatWeekTime(event.eventTime)} · {event.sourceName}</Text></View>
               <Text style={styles.weekArrow}>↗</Text>
-            </Pressable>)}
+            </Pressable>{socialConfigured && <Action label="Get Social" onPress={() => openSocialFor(event.title, event.eventDate, event.sourceUrl, event.place)} social small />}</View>)}
           </View>)}
           {!weeklyDays.length && !weeklyLocalLoading && <Text style={styles.weekEmpty}>{weeklyAll.length ? 'No events match these filters. Try another interest or day.' : remoteScoutConfigured ? 'No dated source-linked events found for this week yet. Try another city or check back later.' : 'The live weekly list will appear when the scout is connected.'}</Text>}
-          <Text style={styles.weekFooter}>{weeklyLocalFeed?.checkedAt ? `List searched ${new Date(weeklyLocalFeed.checkedAt).toLocaleDateString()}. ` : ''}Events can change or sell out. Check each organizer’s page before going.</Text>
+          <Text style={styles.weekFooter}>{weeklyLocalFeed?.checkedAt ? `City collection checked ${new Date(weeklyLocalFeed.checkedAt).toLocaleDateString()}. ` : ''}This shared list is broad for {preferences.place}; changing interests does not create new city listings. Check each organizer’s page before going.</Text>
+        </View>
+        <View style={styles.agentPanel}>
+          <Text style={styles.agentKicker}>✦ MORE THIS WEEK</Text>
+          <Text style={styles.agentTitle}>Search beyond the city collection</Text>
+          <Text style={styles.agentLead}>Use your saved interests to look for additional events on public organizer pages. This uses one daily AI action.</Text>
+          <Action label={weekWebLoading ? 'Searching this week…' : 'Find more this week'} onPress={() => { void runWeekWebScout(); }} disabled={weekWebLoading} />
+          {weekWebMessage ? <Text style={styles.notice}>{weekWebMessage}</Text> : null}
+          {weekWebIdeas.map(idea => webIdeaCard(idea))}
         </View>
       </View> : tab === 'Now' ? <View>
         <Text style={styles.sectionKicker}>SPONTANEOUS</Text><Text style={styles.h1}>What can I do today?</Text><Text style={styles.lead}>Explore source-linked events near {preferences.place} for today. Check unlisted prices, opening times and travel time with the organizer.</Text>
@@ -1284,15 +1426,16 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
         {savedWebIdeas.map(idea => webIdeaCard(idea))}
         {savedVisible.map(itemCard)}
         {!savedVisible.length && !savedWebIdeas.length && !importedFinds.length && <View style={styles.empty}><Text style={styles.emptyTitle}>No saved ideas yet.</Text><Text style={styles.summary}>Save an experience from Discover to find it here.</Text><Action label="Explore ideas" onPress={() => setTab('Discover')} small /></View>}
-      </View> : <View>
-        <Text style={styles.sectionKicker}>MAKE IT YOURS</Text><Text style={styles.h1}>Settings.</Text><Text style={styles.lead}>Choose your place, interests and practical limits. Changes are saved on this device.</Text>
+      </View> : tab === 'Social' ? <SocialScreen place={preferences.place} seed={socialSeed} onAccount={() => setAccountOpen(true)} onSeedUsed={() => setSocialSeed(null)} /> : <View>
+        <Text style={styles.sectionKicker}>MAKE IT YOURS</Text><Text style={styles.h1}>Settings.</Text><Text style={styles.lead}>Choose your place, interests and practical limits. Changes save automatically; use the button below to update your ideas now.</Text>
         {Object.values(firebaseConfig).every(Boolean) && <Pressable onPress={() => setAccountOpen(true)} style={styles.accountEntry} accessibilityRole="button" accessibilityLabel="Open your account">
           <Text style={styles.accountEntryKicker}>YOUR ACCOUNT</Text>
           <Text style={styles.accountEntryTitle}>{getScoutAuth().currentUser && !getScoutAuth().currentUser!.isAnonymous ? 'Manage your account' : 'Create an account or sign in'}</Text>
           <Text style={styles.accountEntryDetail}>{getScoutAuth().currentUser && !getScoutAuth().currentUser!.isAnonymous ? 'View sign-in and account deletion options →' : Platform.OS === 'android' ? 'Use Google or email and password →' : 'Use Apple or email and password →'}</Text>
         </Pressable>}
+        {socialConfigured && <Action label="PB&B Social settings and groups" onPress={() => setTab('Social')} secondary />}
         <Text style={styles.subheading}>Daily AI allowance</Text>
-        <Text style={styles.helper}>{scoutAllowance ? `${scoutAllowance.remaining} of ${scoutAllowance.limit} AI actions remaining. Resets ${new Date(scoutAllowance.resetsAt).toLocaleString()}.` : 'Five AI actions per account or guest session each day.'} Route research and reading shared finds use this allowance. Browsing and filtering collected events do not.</Text>
+        <Text style={styles.helper}>{scoutAllowance ? `${scoutAllowance.remaining} of ${scoutAllowance.limit} AI actions remaining. Resets ${new Date(scoutAllowance.resetsAt).toLocaleString()}.` : 'Five AI actions per account or guest session each day.'} Trip city searches, route research and reading shared finds use this allowance. Browsing and filtering collected events do not.</Text>
         {scoutAllowance && !scoutAllowance.available && <Text style={styles.notice}>The shared AI allowance has been reached for today. Collected events remain available.</Text>}
         <Text style={styles.helper}>Your device time zone: {Intl.DateTimeFormat().resolvedOptions().timeZone}. Event times use the event’s local time zone.</Text>
         <Text style={styles.subheading}>Exploring</Text>
@@ -1322,11 +1465,15 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
         <Text style={styles.helper}>Weekend ideas and sign-up deadlines</Text>
         <Text style={styles.helper}>{dailyScoutConfigured ? 'With your permission, we check the shared event collection each morning and send at most two possible matches with source links.' : 'Daily web alerts are being built. This preview cannot send new finds while the app is closed yet.'}</Text>
         {dailyScoutMessage ? <Text style={styles.notice}>{dailyScoutMessage}</Text> : null}
-        <Text style={styles.subheading}>Interests</Text><View style={styles.chipRow}>{categories.map(value => <Pill key={value} label={value} active={preferences.interests.includes(value)} onPress={() => toggleInterest(value)} />)}</View>
+        <Text style={styles.subheading}>Interests</Text>
+        <Text style={styles.helper}>Choose broad interests, then tap a group below for the specific things you enjoy. Specific interests help shape Discover and the optional Week web search.</Text>
+        <View style={styles.chipRow}>{categories.map(value => <Pill key={value} label={value} active={preferences.interests.includes(value)} onPress={() => { setSettingsSavedMessage(''); toggleInterest(value); }} />)}</View>
         <Pressable onPress={() => setTopicsOpen(value => !value)} style={styles.searchToggle}><Text style={styles.searchToggleText}>Specific interests · {preferences.topics.length} selected</Text><Text style={styles.searchChevron}>{topicsOpen ? '−' : '+'}</Text></Pressable>
-        {topicsOpen && topicGroups.map(group => <View key={group.label}><Pressable onPress={() => setTopicGroupOpen(open => open === group.label ? null : group.label)} style={styles.searchToggle}><Text style={styles.searchToggleText}>{group.label} · {group.topics.filter(topic => preferences.topics.includes(topic)).length}</Text><Text style={styles.searchChevron}>{topicGroupOpen === group.label ? '−' : '+'}</Text></Pressable>{topicGroupOpen === group.label && <View style={styles.chipRow}>{group.topics.map(topic => <Pill key={topic} label={topic} active={preferences.topics.includes(topic)} onPress={() => toggleTopic(topic)} />)}</View>}</View>)}
-        {topicsOpen && <View style={styles.searchPanel}><Text style={styles.label}>Your own interests</Text><Text style={styles.helper}>Add a fandom, author or story world you love. Try one of these or enter your own.</Text><View style={styles.chipRow}>{namedInterestSuggestions.filter(topic => !preferences.topics.includes(topic)).map(topic => <Pill key={topic} label={topic} onPress={() => { addCustomInterest(topic); }} />)}</View><TextInput value={customInterestText} onChangeText={setCustomInterestText} onSubmitEditing={() => addCustomInterest()} placeholder="For example, Harry Potter" placeholderTextColor="#6C8285" maxLength={40} returnKeyType="done" style={styles.search} /><Action label="Add interest" onPress={() => addCustomInterest()} small />{preferences.topics.filter(topic => !interestTopics.includes(topic as InterestTopic)).length > 0 && <View style={styles.chipRow}>{preferences.topics.filter(topic => !interestTopics.includes(topic as InterestTopic)).map(topic => <Pill key={topic} label={`${topic} ×`} active onPress={() => toggleTopic(topic)} />)}</View>}{customInterestMessage ? <Text style={styles.helper}>{customInterestMessage}</Text> : null}</View>}
+        {topicsOpen && topicGroups.map(group => <View key={group.label}><Pressable onPress={() => setTopicGroupOpen(open => open === group.label ? null : group.label)} style={styles.searchToggle}><Text style={styles.searchToggleText}>{group.label} · {group.topics.filter(topic => preferences.topics.includes(topic)).length}</Text><Text style={styles.searchChevron}>{topicGroupOpen === group.label ? '−' : '+'}</Text></Pressable>{topicGroupOpen === group.label && <View style={styles.chipRow}>{group.topics.map(topic => <Pill key={topic} label={topic} active={preferences.topics.includes(topic)} onPress={() => { setSettingsSavedMessage(''); toggleTopic(topic); }} />)}</View>}</View>)}
+        {topicsOpen && <View style={styles.searchPanel}><Text style={styles.label}>Your own interests</Text><Text style={styles.helper}>Add a fandom, author or story world you love. Try one of these or enter your own.</Text><View style={styles.chipRow}>{namedInterestSuggestions.filter(topic => !preferences.topics.includes(topic)).map(topic => <Pill key={topic} label={topic} onPress={() => { addCustomInterest(topic); }} />)}</View><TextInput value={customInterestText} onChangeText={setCustomInterestText} onSubmitEditing={() => addCustomInterest()} placeholder="For example, Harry Potter" placeholderTextColor="#6C8285" maxLength={40} returnKeyType="done" style={styles.search} /><Action label="Add interest" onPress={() => addCustomInterest()} small />{preferences.topics.filter(topic => !interestTopics.includes(topic as InterestTopic)).length > 0 && <View style={styles.chipRow}>{preferences.topics.filter(topic => !interestTopics.includes(topic as InterestTopic)).map(topic => <Pill key={topic} label={`${topic} ×`} active onPress={() => { setSettingsSavedMessage(''); toggleTopic(topic); }} />)}</View>}{customInterestMessage ? <Text style={styles.helper}>{customInterestMessage}</Text> : null}</View>}
         {topicsOpen && <Text style={styles.helper}>“Open to new ideas” lifts surprising picks in Discover; alerts still use your specific interests.</Text>}
+        <Action label="Save interests and refresh ideas" onPress={() => { void saveInterestSettings(); }} />
+        {settingsSavedMessage ? <Text style={styles.notice}>{settingsSavedMessage}</Text> : null}
         <Text style={styles.subheading}>Ways you like to travel</Text><View style={styles.chipRow}>{travelModes.map(mode => <Pill key={mode} label={travelModeLabels[mode]} active={preferences.travelModes.includes(mode)} onPress={() => toggleTravel(mode)} />)}</View>
         <Text style={styles.helper}>Serendipity uses these choices. Routes and travel times need source checks before you leave.</Text>
         <View style={styles.settingsRow}><View><Text style={styles.label}>Maximum budget</Text><Text style={styles.helper}>Per experience, {preferences.currency}</Text></View><TextInput style={styles.numberInput} keyboardType="number-pad" value={String(preferences.maxBudget)} onChangeText={value => setNumber('maxBudget', value)} /></View>
@@ -1341,7 +1488,7 @@ function AppContent({ accountUid, onAccountDeleted }: { accountUid: string; onAc
         <Action label="Clear passes and loves" onPress={() => setFeedback({})} secondary />
       </View>}
     </ScrollView>
-    {!selected && <View style={styles.tabBar}>{tabs.map(value => <Pressable key={value} onPress={() => setTab(value)} style={styles.tab} accessibilityRole="tab" accessibilityState={{ selected: tab === value }}><View style={styles.tabIconSlot}>{value === 'Settings' ? <SettingsIcon size={22} color={tab === value ? sea : '#667F82'} /> : value === 'This Week' ? <CalendarIcon size={22} color={tab === value ? sea : '#667F82'} /> : <Text style={[styles.tabIcon, tab === value && styles.tabActive]}>{value === 'Discover' ? '✦' : value === 'Now' ? '◷' : value === 'Along the Way' ? '↗' : '♡'}</Text>}</View><Text style={[styles.tabText, tab === value && styles.tabActive]}>{value === 'Along the Way' ? 'Along' : value === 'This Week' ? 'Week' : value}</Text></Pressable>)}</View>}
+    {!selected && <View style={styles.tabBar}>{tabs.map(value => <Pressable key={value} onPress={() => setTab(value)} style={styles.tab} accessibilityRole="tab" accessibilityState={{ selected: tab === value }}><View style={styles.tabIconSlot}>{value === 'This Week' ? <CalendarIcon size={22} color={tab === value ? sea : '#667F82'} /> : <Text style={[styles.tabIcon, tab === value && styles.tabActive]}>{value === 'Discover' ? '✦' : value === 'Now' ? '◷' : value === 'Along the Way' ? '↗' : value === 'Social' ? '♧' : '♡'}</Text>}</View><Text style={[styles.tabText, tab === value && styles.tabActive]}>{value === 'Along the Way' ? 'Along' : value === 'This Week' ? 'Week' : value}</Text></Pressable>)}</View>}
   </SafeAreaView>;
 }
 
@@ -1365,10 +1512,11 @@ const styles = StyleSheet.create({
   discoverChoiceTextSelected: { color: '#103D46' },
   agentPanel: { backgroundColor: '#103D46', borderRadius: 2, padding: 22, marginBottom: 26, overflow: 'hidden' }, agentKicker: { color: '#B9ED5C', fontWeight: '900', letterSpacing: 1.4, fontSize: 11, marginBottom: 14 }, agentTitle: { color: '#FFFFFF', fontSize: 29, lineHeight: 34, fontWeight: '900', letterSpacing: -0.7, marginBottom: 8 }, agentLead: { color: '#E2F2EF', fontSize: 14, lineHeight: 20, marginBottom: 18 }, agentInput: { backgroundColor: '#FFFFFF', borderRadius: 2, color: ink, paddingHorizontal: 15, paddingVertical: 13, fontSize: 14, marginBottom: 10 }, promptRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 }, promptChip: { borderRadius: 2, backgroundColor: '#18565E', paddingHorizontal: 11, paddingVertical: 8 }, promptText: { color: '#F5F8F7', fontWeight: '700', fontSize: 11 }, agentResults: { marginBottom: 28 }, resultIntro: { color: muted, fontSize: 13, marginBottom: 15 }, whyText: { color: sea, fontWeight: '800', fontSize: 10, lineHeight: 15, letterSpacing: 0.4, marginBottom: 8 }, clearText: { color: sea, fontWeight: '800', fontSize: 12 },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }, welcome: { padding: 24, paddingTop: 52, paddingBottom: 52, maxWidth: 650, width: '100%', alignSelf: 'center' }, welcomeTitle: { color: ink, fontSize: 38, lineHeight: 43, fontWeight: '900', letterSpacing: -1.5, marginBottom: 12 }, undoBanner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#E0F7F5', borderRadius: 12, padding: 13, marginBottom: 15 }, undoText: { color: ink, fontSize: 12, flex: 1, marginRight: 10 }, undoLink: { color: sea, fontWeight: '800', fontSize: 13 },
+  headerSettings: { width: 44, height: 44, marginLeft: 12, borderRadius: 22, backgroundColor: '#E9F9F5', borderWidth: 1, borderColor: '#C9E7E0', alignItems: 'center', justifyContent: 'center' }, headerSettingsActive: { backgroundColor: '#087D79', borderColor: '#087D79' },
   brand: { color: ink, fontWeight: '900', fontSize: 25, letterSpacing: -1.5 }, brandStar: { color: '#18B8B0' }, brandRow: { flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0 }, brandMark: { width: 48, height: 48, marginRight: 6 }, brandInfo: { flex: 1, minWidth: 0 }, brandSub: { color: muted, fontSize: 11, letterSpacing: 0.3 }, avatar: { backgroundColor: '#DDF6F3', height: 38, width: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' }, avatarText: { color: sea, fontWeight: '800', fontSize: 10 },
   content: { flex: 1 }, contentInner: { padding: 22, paddingBottom: 40, maxWidth: 800, width: '100%', alignSelf: 'center' }, sectionKicker: { color: sea, fontWeight: '800', letterSpacing: 2, fontSize: 11, marginBottom: 10 }, h1: { color: ink, fontSize: 34, lineHeight: 39, fontWeight: '800', letterSpacing: -1.2, marginBottom: 10 }, lead: { color: muted, fontSize: 15, lineHeight: 22, marginBottom: 24 },
   alertBanner: { backgroundColor: '#FFF0EA', borderRadius: 18, padding: 18, marginBottom: 20 }, alertBannerTitle: { color: '#103D46', fontWeight: '800', fontSize: 17 }, alertBannerBody: { color: '#375F62', marginTop: 5, fontSize: 13 }, search: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#D7E5E2', borderRadius: 14, paddingHorizontal: 16, paddingVertical: 13, color: ink, fontSize: 14, marginBottom: 18 }, chipScroll: { marginBottom: 22 }, chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 24 }, pill: { paddingHorizontal: 15, paddingVertical: 9, borderRadius: 22, borderWidth: 1, borderColor: '#C9DCDA', backgroundColor: '#FFFFFF', marginRight: 7, marginBottom: 3 }, pillActive: { backgroundColor: '#18B8B0', borderColor: '#18B8B0' }, pillText: { color: '#103D46', fontWeight: '700', fontSize: 12 }, pillTextActive: { color: '#103D46' },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, subheading: { color: ink, fontWeight: '800', fontSize: 21, marginBottom: 14 }, resultCount: { color: muted, fontSize: 12 }, card: { borderRadius: 2, backgroundColor: '#FFFFFF', overflow: 'hidden', borderWidth: 2, borderColor: '#18B8B0', marginBottom: 18 }, cardArt: { height: 110, padding: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' }, artGlyph: { color: '#FFFFFF', opacity: 0.9, fontSize: 72, lineHeight: 80, fontWeight: '200' }, artLabel: { color: '#FFFFFF', fontSize: 12, fontWeight: '900', letterSpacing: 2 }, cardBody: { padding: 17 }, eyebrow: { color: sea, textTransform: 'uppercase', fontWeight: '800', fontSize: 10, letterSpacing: 0.9 }, cost: { color: ink, fontWeight: '800', fontSize: 12 }, cardTitle: { color: ink, fontWeight: '800', fontSize: 21, lineHeight: 26, marginTop: 8, marginBottom: 5 }, cardMeta: { color: muted, fontSize: 12, marginBottom: 10 }, summary: { color: '#45656B', fontSize: 14, lineHeight: 20 }, cardActions: { marginTop: 16, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 7 }, action: { backgroundColor: '#B9ED5C', borderRadius: 999, paddingHorizontal: 17, paddingVertical: 13, alignItems: 'center', justifyContent: 'center', marginBottom: 8 }, actionSecondary: { backgroundColor: '#E9F9F5', borderWidth: 1, borderColor: '#C9E7E0' }, actionSmall: { paddingHorizontal: 12, paddingVertical: 10, marginBottom: 0 }, actionText: { color: '#103D46', fontWeight: '800', fontSize: 13 }, actionTextSecondary: { color: sea }, textAction: { paddingHorizontal: 6, paddingVertical: 10 }, textActionLabel: { color: sea, fontWeight: '700', fontSize: 12 },
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, subheading: { color: ink, fontWeight: '800', fontSize: 21, marginBottom: 14 }, resultCount: { color: muted, fontSize: 12 }, card: { borderRadius: 2, backgroundColor: '#FFFFFF', overflow: 'hidden', borderWidth: 2, borderColor: '#18B8B0', marginBottom: 18 }, cardArt: { height: 110, padding: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' }, artGlyph: { color: '#FFFFFF', opacity: 0.9, fontSize: 72, lineHeight: 80, fontWeight: '200' }, artLabel: { color: '#FFFFFF', fontSize: 12, fontWeight: '900', letterSpacing: 2 }, cardBody: { padding: 17 }, eyebrow: { color: sea, textTransform: 'uppercase', fontWeight: '800', fontSize: 10, letterSpacing: 0.9 }, cost: { color: ink, fontWeight: '800', fontSize: 12 }, cardTitle: { color: ink, fontWeight: '800', fontSize: 21, lineHeight: 26, marginTop: 8, marginBottom: 5 }, cardMeta: { color: muted, fontSize: 12, marginBottom: 10 }, summary: { color: '#45656B', fontSize: 14, lineHeight: 20 }, cardActions: { marginTop: 16, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 7 }, action: { backgroundColor: '#B9ED5C', borderRadius: 999, paddingHorizontal: 17, paddingVertical: 13, alignItems: 'center', justifyContent: 'center', marginBottom: 8 }, actionSecondary: { backgroundColor: '#E9F9F5', borderWidth: 1, borderColor: '#C9E7E0' }, actionSocial: { backgroundColor: '#087D79', borderWidth: 1, borderColor: '#075E5A' }, actionSmall: { paddingHorizontal: 12, paddingVertical: 10, marginBottom: 0 }, actionText: { color: '#103D46', fontWeight: '800', fontSize: 13 }, actionTextSecondary: { color: sea }, actionTextSocial: { color: '#FFFFFF' }, textAction: { paddingHorizontal: 6, paddingVertical: 10 }, textActionLabel: { color: sea, fontWeight: '700', fontSize: 12 },
   empty: { padding: 22, backgroundColor: '#FFFFFF', borderRadius: 18, marginBottom: 20 }, emptyTitle: { color: ink, fontWeight: '800', fontSize: 17, marginBottom: 6 }, footerNote: { color: '#61767A', fontSize: 11, textAlign: 'center', marginTop: 14 }, label: { color: ink, fontSize: 14, fontWeight: '700', marginBottom: 6 }, helper: { color: muted, fontSize: 11 }, notice: { backgroundColor: '#EAF6F4', color: '#103D46', borderRadius: 12, padding: 14, lineHeight: 19, fontSize: 12, marginBottom: 20 },
   back: { color: sea, fontWeight: '700', marginBottom: 18 }, detailArt: { borderRadius: 18, height: 190, alignItems: 'center', justifyContent: 'center', marginBottom: 22 }, detailGlyph: { color: '#FFFFFF', fontSize: 100, lineHeight: 110 }, detailCategory: { color: '#FFFFFF', fontWeight: '900', letterSpacing: 2 }, infoPanel: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 18, marginBottom: 20 }, infoText: { color: ink, fontSize: 14, marginBottom: 10 },
   alertCard: { backgroundColor: '#FFF0EA', padding: 18, borderRadius: 16, marginBottom: 12 }, alertTag: { color: '#BB4A34', fontWeight: '800', textTransform: 'uppercase', fontSize: 10, letterSpacing: 0.8 }, alertTitle: { color: ink, fontSize: 17, fontWeight: '800', marginVertical: 8 }, alertLink: { color: sea, fontWeight: '800', fontSize: 12 }, settingsRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 16, borderBottomWidth: 1, borderColor: '#E3E7E3' }, numberInput: { width: 76, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#C9DCDA', borderRadius: 10, textAlign: 'center', padding: 9, color: ink, fontWeight: '800' }, setting: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 16, borderBottomWidth: 1, borderColor: '#E3E7E3' }, settingLabel: { flex: 1, flexShrink: 1, marginRight: 12, marginBottom: 0 }, toggle: { width: 44, height: 26, borderRadius: 13, backgroundColor: '#C9DCDA', padding: 3, flexShrink: 0 }, toggleOn: { backgroundColor: '#18B8B0' }, toggleKnob: { width: 20, height: 20, backgroundColor: '#FFFFFF', borderRadius: 10 }, toggleKnobOn: { alignSelf: 'flex-end' },

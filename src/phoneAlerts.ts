@@ -4,7 +4,7 @@ import type { ReminderPlan } from './reminders.ts';
 import type { ImportedFind } from './importedFinds.ts';
 
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false }),
+  handleNotification: async notification => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: typeof notification.request.content.data?.pbbSocialRequestId === 'string' || notification.request.content.data?.pbbSocialPreview === true, shouldSetBadge: false }),
 });
 
 export async function phoneAlertsAllowed(): Promise<boolean> {

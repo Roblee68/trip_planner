@@ -78,6 +78,14 @@ The user-facing disclaimer asks people to check the source and confirm the time,
 
 Saved live cards keep their source link across app restarts and across destinations. Their source-check label changes to “Recheck source” after 48 hours. Their original listing date is preserved so a later source check cannot make an old event appear newly listed in the alert inbox.
 
+## PB&B Social private beta
+
+The live Social client is compiled with `EXPO_PUBLIC_PBB_SOCIAL=1` and `EXPO_PUBLIC_PBB_SOCIAL_DEMO=0`. The `socialAction` callable is deployed, but `socialConfig/launch.enabled` remains false. Only active, time-limited `kind: review` entitlements can use Social while `reviewEnabled` is true. The first open cities are Toronto, Hamilton, Burlington, and Oakville, Ontario; members may live elsewhere and select any open city they are willing to visit. A verified operator with the `pbbSocialAdmin` custom claim can add Canadian cities through the Social screen; the server stores and audits additions. City suggestions use [Statistics Canada SGC 2021](https://www.statcan.gc.ca/en/subjects/standard/sgc/2021/index). Adults with registered, email-verified accounts can start a 2–6 person request around a public event link, choose up to eight travel cities, request and approve group membership, and exchange in-app messages after joining. The event city controls visibility and joining. Social also includes self-reported gender audience choices, report/block controls, contact-detail filtering, and deletion cleanup. A public link entered in Social does not enter the PB&B event catalogue.
+
+For a local-only preview, build with `EXPO_PUBLIC_PBB_SOCIAL_DEMO=1`. That keeps profiles, requests, and messages on one device. The November 26, 2026 test build uses the live server instead, and its two review accounts can exchange messages across devices. Messages are fetched on refresh. Live Social push alerts are not configured in this build, so testers should leave alerts off.
+
+Public Social access must stay off until content screening, a staffed report-review process, push credentials, an adult-access review, and end-to-end device tests are in place. Email verification confirms control of an address; it does not verify identity or age. No Social subscription or store product is configured. See `docs/PBB_SOCIAL_DESIGN.md` for the product boundary and city matching limits.
+
 ## Current limits
 
 - Public web search is prepared for worldwide discovery, but search coverage and source accuracy vary by place and language. The opening feed still needs a web-to-card review and verification flow.

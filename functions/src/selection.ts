@@ -14,8 +14,9 @@ export function parseScoutRequest(value: unknown): ScoutRequest {
   const topics = Array.isArray(data.topics) ? data.topics.filter((x): x is string => typeof x === 'string' && x.length <= 50).slice(0, 80) : [];
   const travelModes = Array.isArray(data.travelModes) ? data.travelModes.filter((x): x is string => typeof x === 'string' && ['walk', 'transit', 'train', 'car', 'plane', 'ferry', 'boat'].includes(x)).slice(0, 7) : [];
   const likedExamples = Array.isArray(data.likedExamples) ? data.likedExamples.filter((x): x is string => typeof x === 'string').map(x => x.trim().slice(0, 120)).filter(Boolean).slice(0, 12) : [];
+  const excludedIds = Array.isArray(data.excludedIds) ? [...new Set(data.excludedIds.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 120))].slice(0, 100) : [];
   const refinement = ['balanced', 'different', 'cheaper', 'closer'].includes(String(data.refinement)) ? data.refinement as ScoutRequest['refinement'] : 'balanced';
-  const occasion = data.occasion === 'today' ? 'today' : data.occasion === 'route' ? 'route' : data.occasion === 'surprise' ? 'surprise' : data.occasion === 'discover' ? 'discover' : 'any';
+  const occasion = data.occasion === 'today' ? 'today' : data.occasion === 'route' ? 'route' : data.occasion === 'surprise' ? 'surprise' : data.occasion === 'discover' ? 'discover' : data.occasion === 'trip' ? 'trip' : data.occasion === 'week' ? 'week' : data.occasion === 'webDiscover' ? 'webDiscover' : 'any';
   const localDate = typeof data.localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.localDate) ? data.localDate : undefined;
   const localTime = typeof data.localTime === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(data.localTime) ? data.localTime : undefined;
   const timeAvailableHours = Number(data.timeAvailableHours);
@@ -30,9 +31,10 @@ export function parseScoutRequest(value: unknown): ScoutRequest {
   if (!prompt || prompt.length > 500 || place.length < 3 || place.length > 120 || !/^[A-Z]{3}$/.test(currency) || !Number.isFinite(maxBudget) || maxBudget < 0 || maxBudget > 10000 || !Number.isFinite(maxDistanceKm) || maxDistanceKm < 0 || maxDistanceKm > 500) throw new Error('Invalid discovery request');
   if ((latitude === undefined) !== (longitude === undefined) || (latitude !== undefined && (!Number.isFinite(latitude) || !Number.isFinite(longitude) || latitude < -90 || latitude > 90 || longitude! < -180 || longitude! > 180))) throw new Error('Invalid location');
   if (occasion === 'today' && (!localDate || !Number.isInteger(timeAvailableHours) || timeAvailableHours < 1 || timeAvailableHours > 12)) throw new Error('Invalid today request');
+  if (occasion === 'trip' && (!destinationId || routeDestination.length < 3 || routeDestination.length > 300)) throw new Error('Confirm a city before searching');
   if (occasion === 'route' && (routeDestination.length < 3 || routeDestination.length > 300 || routeDestination.toLowerCase() === place.toLowerCase() || routeVia.length > 100 || !Number.isInteger(detourMinutes) || detourMinutes < 0 || detourMinutes > 120 || (routeTiming === 'today' && !localDate))) throw new Error('Invalid route request');
-  return { prompt, place, currency, latitude, longitude, timeZone, destinationId, maxBudget, maxDistanceKm, interests, topics, travelModes, likedExamples: occasion === 'surprise' ? [] : likedExamples, refinement, occasion, localDate, localTime, timeAvailableHours: occasion === 'today' ? timeAvailableHours : undefined,
-    routeDestination: occasion === 'route' ? routeDestination : undefined, routeStyle: occasion === 'route' ? routeStyle : undefined, routeVia: occasion === 'route' ? routeVia : undefined,
+  return { prompt, place, currency, latitude, longitude, timeZone, destinationId, maxBudget, maxDistanceKm, interests, topics, travelModes, likedExamples: occasion === 'surprise' ? [] : likedExamples, excludedIds, refinement, occasion, localDate, localTime, timeAvailableHours: occasion === 'today' ? timeAvailableHours : undefined,
+    routeDestination: occasion === 'route' || occasion === 'trip' ? routeDestination : undefined, routeStyle: occasion === 'route' ? routeStyle : undefined, routeVia: occasion === 'route' ? routeVia : undefined,
     detourMinutes: occasion === 'route' ? detourMinutes : undefined, routeTiming: occasion === 'route' ? routeTiming : undefined };
 }
 

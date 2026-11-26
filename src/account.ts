@@ -7,12 +7,13 @@ import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import { Platform } from 'react-native';
 import {
   EmailAuthProvider, GoogleAuthProvider, OAuthProvider, createUserWithEmailAndPassword, linkWithCredential,
-  sendPasswordResetEmail, signInWithCredential,
+  sendEmailVerification, sendPasswordResetEmail, signInWithCredential,
   signInWithEmailAndPassword, signOut, type AuthCredential, type User,
 } from 'firebase/auth';
 import { getApp } from 'firebase/app';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { ensureScoutGuestAuth, getScoutAuth } from './remoteScout';
+import { clearSocialDemoData } from './socialDemo';
 
 export const localStateKey = (uid: string) => `pbb-local-state-v1:${uid}`;
 const GOOGLE_WEB_CLIENT_ID = '309339870134-lk67n07knq1jtfl5tvedhuft7aj1ptuk.apps.googleusercontent.com';
@@ -50,9 +51,11 @@ export async function createEmailAccount(email: string, password: string): Promi
   await auth.authStateReady();
   const normalizedEmail = email.trim().toLowerCase();
   if (auth.currentUser?.isAnonymous) {
-    await linkWithCredential(auth.currentUser, EmailAuthProvider.credential(normalizedEmail, password));
+    const result = await linkWithCredential(auth.currentUser, EmailAuthProvider.credential(normalizedEmail, password));
+    await sendEmailVerification(result.user).catch(() => {});
   } else {
-    await createUserWithEmailAndPassword(auth, normalizedEmail, password);
+    const result = await createUserWithEmailAndPassword(auth, normalizedEmail, password);
+    await sendEmailVerification(result.user).catch(() => {});
   }
 }
 
@@ -119,6 +122,7 @@ export async function signInGoogle(): Promise<void> {
 }
 
 export async function signOutAccount(): Promise<void> {
+  await clearSocialDemoData();
   await signOut(getScoutAuth());
 }
 
@@ -149,6 +153,7 @@ export async function deleteCurrentAccount(user: User): Promise<void> {
   const result = await call({});
   if (!result.data.deleted) throw new Error('Account deletion could not be confirmed. Please try again.');
   await removeLocalAccountData(user.uid);
+  await clearSocialDemoData();
   await signOut(auth).catch(() => {});
   if (user.providerData.some(provider => provider.providerId === 'google.com')) await GoogleSignin.signOut().catch(() => {});
 }

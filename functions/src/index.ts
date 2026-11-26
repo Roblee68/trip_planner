@@ -3,7 +3,7 @@ import { reservePaidAction, readAllowance } from './paidBudget.js';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { defineSecret } from 'firebase-functions/params';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
-import { catalogueScout, catalogueWeekly, refreshRequestedCities } from './eventStore.js';
+import { catalogueScout, catalogueWeekly, readCityEvents, refreshRequestedCities } from './eventStore.js';
 import { cachedRouteScout } from './scoutCache.js';
 import { confirmedDestination, lookupDestinations } from './destinations.js';
 import { loadCandidates } from './catalog.js';
@@ -39,6 +39,27 @@ export const suggestExperiences = onCall({ region: 'northamerica-northeast2', in
   try { input = parseScoutRequest(request.data); }
   catch { throw new HttpsError('invalid-argument', 'Please check the request and location.'); }
   try {
+    if (input.occasion === 'webDiscover') {
+      if (!input.place.includes(',')) throw new HttpsError('invalid-argument', 'Choose a city and country before refreshing ideas.');
+      const city = await readCityEvents(input.place, request.auth.uid);
+      input.excludedTitles = city.events.filter(event => input.excludedIds?.includes(event.id)).map(event => event.title).slice(0, 30);
+      await reservePaidAction(request.auth.uid);
+      return await scoutWeb(input);
+    }
+    if (input.occasion === 'week') {
+      if (!input.place.includes(',') || !input.localDate) throw new HttpsError('invalid-argument', 'Choose a city and country before searching this week.');
+      await reservePaidAction(request.auth.uid);
+      return await scoutWeb(input);
+    }
+    if (input.occasion === 'trip') {
+      const destination = await confirmedDestination(request.auth.uid, input.destinationId, input.routeDestination!);
+      if (!['city', 'town', 'village', 'municipality', 'hamlet'].includes(destination.kind.toLowerCase()) || !destination.country) throw new HttpsError('invalid-argument', 'Choose a city or town from the location results.');
+      input.place = destination.label.slice(0, 120);
+      input.latitude = undefined; input.longitude = undefined;
+      input.maxBudget = 10000;
+      await reservePaidAction(request.auth.uid);
+      return await scoutWeb(input);
+    }
     if (input.occasion === 'route') {
       const destination=await confirmedDestination(request.auth.uid,input.destinationId,input.routeDestination!);
       input.destinationLatitude=destination.latitude;input.destinationLongitude=destination.longitude;
@@ -87,5 +108,6 @@ export const getWeeklyLocalEvents = onCall({ region: 'northamerica-northeast2', 
 export { dailyOpportunityScan };
 
 export const refreshEventCatalogue = onSchedule({schedule:'every 30 minutes',timeZone:'UTC',region:'northamerica-northeast2',timeoutSeconds:540,memory:'1GiB',maxInstances:1,secrets:[openaiApiKey]},refreshRequestedCities);
+export { socialAction, purgeOldSocialGroups } from './social.js';
 
 export { submitOrganizerEvent } from './organizerSubmissions.js';

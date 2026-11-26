@@ -50,7 +50,7 @@ type Pick = {
   mode: 'sample' | 'live'; reason: string;
 };
 export type ScoutCitation = { startIndex: number; endIndex: number; url: string; title: string };
-export type WebIdea = { timeZone?: string; startsAt?: string | null; endsAt?: string | null; id: string; title: string; summary: string; reason: string; dateText: string; eventDate?: string; priceText: string; venue: string; address: string | null; place: string; sourceUrl: string; foundAt: string };
+export type WebIdea = { tripOnly?: boolean; timeZone?: string; startsAt?: string | null; endsAt?: string | null; id: string; title: string; summary: string; reason: string; dateText: string; eventDate?: string; eventTime?: string; priceText: string; venue: string; address: string | null; place: string; sourceUrl: string; foundAt: string };
 export type WeeklyFeaturedAdventure = { id: string; title: string; summary: string; place: string; timing: string; price: string; sourceUrl: string; sourceName: string; imageUrl: string };
 export type WeeklyFeaturedResponse = { adventures: WeeklyFeaturedAdventure[]; checkedAt: string | null; expiresAt: string | null; refreshing?: boolean };
 export type WeeklyLocalEvent = { id: string; title: string; eventDate: string; eventTime: string; category: 'classes' | 'outdoors' | 'theatre' | 'music' | 'community' | 'arts' | 'food' | 'sports' | 'markets' | 'other'; place: string; sourceUrl: string; sourceName: string; imageUrl?: string };
@@ -83,7 +83,7 @@ export async function getScoutAllowance(): Promise<ScoutAllowance> {
   const call = httpsCallable<{mode: string},ScoutAllowance>(getFunctions(app,'northamerica-northeast2'),'suggestExperiences');
   return (await call({mode:'allowance'})).data;
 }
-export async function askRemoteScout(prompt: string, preferences: Preferences, refinement: 'balanced' | 'different' | 'cheaper' | 'closer', todayHours?: number, route?: RouteSearch, surprise = false, likedExamples: string[] = [], discover = false): Promise<ScoutResponse> {
+export async function askRemoteScout(prompt: string, preferences: Preferences, refinement: 'balanced' | 'different' | 'cheaper' | 'closer', todayHours?: number, route?: RouteSearch, surprise = false, likedExamples: string[] = [], discover = false, trip?: VerifiedDestination, options?: { week?: boolean; webDiscover?: boolean; excludedIds?: string[] }): Promise<ScoutResponse> {
   if (!remoteScoutConfigured) throw new Error('The agent connection is not configured on this device.');
   const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
   const auth = getScoutAuth();
@@ -92,7 +92,7 @@ export async function askRemoteScout(prompt: string, preferences: Preferences, r
   const localNow = new Date();
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   let origin: {latitude:number;longitude:number} | null = null;
-  if (preferences.locationSource === 'device') {
+  if (!trip && preferences.locationSource === 'device') {
     try {
       if ((await Location.getForegroundPermissionsAsync()).granted) origin=locationFixFor(preferences.place);
       else setLocationFix(null);
@@ -102,16 +102,16 @@ export async function askRemoteScout(prompt: string, preferences: Preferences, r
   const localTime = `${String(localNow.getHours()).padStart(2, '0')}:${String(localNow.getMinutes()).padStart(2, '0')}`;
   const response = await call({
     prompt: prompt.trim() || 'Find an interesting experience for me',
-    place: preferences.place.trim(), currency: preferences.currency.trim().toUpperCase(),
-    timeZone, ...(origin ?? {}), destinationId: route?.destinationId,
+    place: trip ? trip.label.slice(0, 120) : preferences.place.trim(), currency: preferences.currency.trim().toUpperCase(),
+    timeZone, ...(origin ?? {}), destinationId: trip?.id ?? route?.destinationId,
     maxBudget: preferences.maxBudget, maxDistanceKm: preferences.maxDistanceKm,
     interests: preferences.interests, topics: preferences.topics, travelModes: preferences.travelModes, refinement,
-    likedExamples: surprise ? [] : likedExamples.slice(0, 12),
-    occasion: route ? 'route' : todayHours ? 'today' : surprise ? 'surprise' : discover ? 'discover' : 'any',
-    localDate: todayHours || route?.timing === 'today' ? localDate : undefined,
+    likedExamples: surprise ? [] : likedExamples.slice(0, 12), excludedIds: options?.excludedIds?.slice(0, 100),
+    occasion: options?.webDiscover ? 'webDiscover' : options?.week ? 'week' : trip ? 'trip' : route ? 'route' : todayHours ? 'today' : surprise ? 'surprise' : discover ? 'discover' : 'any',
+    localDate: options?.week || options?.webDiscover || todayHours || route?.timing === 'today' ? localDate : undefined,
     localTime: todayHours || route?.timing === 'today' ? localTime : undefined,
     timeAvailableHours: todayHours,
-    routeDestination: route?.destination.trim(), routeStyle: route?.style, routeVia: route?.via.trim(),
+    routeDestination: trip?.label ?? route?.destination.trim(), routeStyle: route?.style, routeVia: route?.via.trim(),
     detourMinutes: route?.detourMinutes, routeTiming: route?.timing,
   });
   return response.data as ScoutResponse;

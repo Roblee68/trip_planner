@@ -3,14 +3,14 @@
     "name": "PB&B",
     "slug": "pb-and-b",
     "scheme": "pbandb",
-    "version": "0.1.0",
+    "version": "1.1.0",
     "icon": "./assets/detours-app-icon-teal.png",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "ios": {
       "icon": "./assets/detours-app-icon-teal.png",
       "usesAppleSignIn": true,
-      "buildNumber": "4",
+      "buildNumber": "5",
       "supportsTablet": true,
       "appleTeamId": "3C4JL9AW97",
       "bundleIdentifier": "com.roblee.pbandb",
@@ -18,7 +18,7 @@
     },
     "android": {
       "icon": "./assets/detours-app-icon-teal.png",
-      "versionCode": 4,
+      "versionCode": 5,
       "blockedPermissions": [
         "android.permission.RECORD_AUDIO",
         "android.permission.SYSTEM_ALERT_WINDOW"

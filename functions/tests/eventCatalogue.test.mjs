@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cityId,clockInZone,normalizeEvent,selectStoredEvents,storedScoutResponse } from '../lib/eventRecords.js';
+import { cityId,clockInZone,eventHasLeadTime,normalizeEvent,selectStoredEvents,storedScoutResponse } from '../lib/eventRecords.js';
 import { jsonArrayRows,torontoEvent } from '../lib/torontoEvents.js';
 import { allowance,assertPaidAllowance } from '../lib/paidBudget.js';
 
@@ -31,6 +31,14 @@ test('discovery shows distinct activities rather than five sessions of one serie
   const other=make({title:'Gallery tour',sourceEventId:'gallery'});
   assert.deepEqual(selectStoredEvents([first,next,other],request,now).map(event=>event.title).sort(),['Gallery tour','Pottery workshop']);
 });
+test('passed events are replaced and holiday cards do not dominate when holiday interest is off',()=>{
+  const holidays=Array.from({length:5},(_,i)=>make({title:`Christmas lights ${i}`,sourceEventId:`lights-${i}`}));
+  const others=[make({title:'Forest hike',sourceEventId:'hike',category:'outdoors',summary:'Guided forest trail.'}),make({title:'Farmers market',sourceEventId:'market',category:'markets',summary:'Local farm stalls.'})];
+  const chosen=selectStoredEvents([...holidays,...others],{...request,interests:['Outdoors','Food'],topics:['Hiking','Forests','Farmers markets','Festivals'],excludedIds:[others[0].id]},now);
+  assert.ok(!chosen.some(event=>event.id===others[0].id));
+  assert.ok(chosen.some(event=>event.id===others[1].id));
+  assert.ok(chosen.filter(event=>/Christmas/i.test(event.title)).length<=1);
+});
 test('date labels display the event timezone as a readable abbreviation',()=>{
   const label=storedScoutResponse([make()],request,now).ideas[0].dateText;
   assert.match(label,/Nov/);assert.match(label,/EST/);assert.doesNotMatch(label,/America\//);
@@ -50,6 +58,14 @@ test('today uses event timezone and requires known closing time for limited outi
   const event=make();const today={...request,occasion:'today',timeAvailableHours:3,localDate:'2026-11-12'};
   assert.equal(selectStoredEvents([event],today,now).length,1);
   assert.equal(selectStoredEvents([{...event,endsAt:null}],today,now).length,0);
+});
+test('discovery removes events 30 minutes before start in the event timezone',()=>{
+  const event=make(); // 11:00 Toronto, 16:00 UTC
+  assert.equal(selectStoredEvents([event],request,new Date('2026-11-11T15:29:00Z')).length,1);
+  assert.equal(selectStoredEvents([event],request,new Date('2026-11-11T15:30:00Z')).length,0);
+  assert.equal(selectStoredEvents([{...event,startsAt:null}],request,new Date('2026-11-11T15:30:00Z')).length,0);
+  assert.equal(eventHasLeadTime({...event,startsAt:null},new Date('2026-11-11T15:29:00Z')),true);
+  assert.equal(eventHasLeadTime({...event,startsAt:null},new Date('2026-11-11T15:30:00Z')),false);
 });
 test('only calculates radius when real coordinates exist, without inventing a distance',()=>{
   const event=make({latitude:45,longitude:-80});

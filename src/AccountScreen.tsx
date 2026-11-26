@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { GoogleSigninButton } from '@react-native-google-signin/google-signin';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { onAuthStateChanged, reload, sendEmailVerification, type User } from 'firebase/auth';
 import {
   accountErrorMessage, createEmailAccount, deleteCurrentAccount, ensureGuestAccount,
   resetEmailPassword, signInApple, signInEmail, signInGoogle, signOutAccount,
@@ -18,6 +18,8 @@ export function AccountScreen({ onClose, onDeleted }: { onClose: () => void; onD
   const [errorMessage, setErrorMessage] = useState('');
   const [notice, setNotice] = useState('');
   const [appleAvailable, setAppleAvailable] = useState(false);
+  const [verificationRefresh, setVerificationRefresh] = useState(0);
+  void verificationRefresh;
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(getScoutAuth(), setUser);
@@ -66,6 +68,8 @@ export function AccountScreen({ onClose, onDeleted }: { onClose: () => void; onD
     {isRegistered ? <View style={styles.panel}>
       <Text style={styles.heading}>Signed in</Text>
       <Text style={styles.detail}>{user.email || 'Apple account'}</Text>
+      <Text style={styles.detail}>{user.emailVerified ? 'Email verified' : 'Email verification needed for PB&B Social'}</Text>
+      {!user.emailVerified && <><Pressable style={styles.button} onPress={() => void run(() => sendEmailVerification(user), 'Verification email sent.')} disabled={busy} accessibilityRole="button"><Text style={styles.buttonText}>Send verification email</Text></Pressable><Pressable style={styles.button} onPress={() => void run(async () => { await reload(user); setVerificationRefresh(value => value + 1); }, 'Verification status refreshed.')} disabled={busy} accessibilityRole="button"><Text style={styles.buttonText}>Check verification</Text></Pressable></>}
       <Pressable style={styles.button} onPress={() => void run(signOutAccount, 'Signed out. You can continue as a guest.')} disabled={busy} accessibilityRole="button"><Text style={styles.buttonText}>Sign out</Text></Pressable>
       <Pressable style={styles.deleteButton} onPress={confirmDeletion} disabled={busy} accessibilityRole="button"><Text style={styles.deleteText}>Delete account and data</Text></Pressable>
     </View> : <View style={styles.panel}>
@@ -101,7 +105,7 @@ export function AccountScreen({ onClose, onDeleted }: { onClose: () => void; onD
       <TextInput style={styles.input} value={email} onChangeText={setEmail} placeholder="Email" placeholderTextColor="#6B8588" keyboardType="email-address" autoCapitalize="none" autoComplete="email" accessibilityLabel="Email" />
       <Text style={styles.fieldLabel}>Password</Text>
       <TextInput style={styles.input} value={password} onChangeText={setPassword} placeholder="Password" placeholderTextColor="#6B8588" secureTextEntry autoComplete={mode === 'create' ? 'new-password' : 'current-password'} accessibilityLabel="Password" />
-      <Pressable style={styles.button} onPress={() => void run(() => mode === 'create' ? createEmailAccount(email, password) : signInEmail(email, password), mode === 'create' ? 'Account created.' : 'Signed in.', 'email')} disabled={busy || !email.trim() || !password} accessibilityRole="button"><Text style={styles.buttonText}>{mode === 'create' ? 'Create account with email' : 'Sign in with email'}</Text></Pressable>
+      <Pressable style={styles.button} onPress={() => void run(() => mode === 'create' ? createEmailAccount(email, password) : signInEmail(email, password), mode === 'create' ? 'Account created. Verify your email in account settings to use PB&B Social.' : 'Signed in.', 'email')} disabled={busy || !email.trim() || !password} accessibilityRole="button"><Text style={styles.buttonText}>{mode === 'create' ? 'Create account with email' : 'Sign in with email'}</Text></Pressable>
       {mode === 'signin' && <Pressable onPress={() => void run(() => resetEmailPassword(email), 'If this email has an account, a reset link has been sent.', 'email')} disabled={busy || !email.trim()} accessibilityRole="button"><Text style={styles.link}>Forgot password?</Text></Pressable>}
       <Pressable onPress={() => void run(async () => { await ensureGuestAccount(); onClose(); })} disabled={busy} accessibilityRole="button"><Text style={styles.link}>Continue as guest</Text></Pressable>
     </View>}

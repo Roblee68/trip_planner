@@ -38,8 +38,10 @@ export type ScoutRequest = {
   topics: string[];
   travelModes: string[];
   likedExamples?: string[];
+  excludedIds?: string[];
+  excludedTitles?: string[];
   refinement: 'balanced' | 'different' | 'cheaper' | 'closer';
-  occasion?: 'today' | 'route' | 'surprise' | 'discover' | 'any';
+  occasion?: 'today' | 'route' | 'surprise' | 'discover' | 'trip' | 'week' | 'webDiscover' | 'any';
   localDate?: string;
   localTime?: string;
   timeAvailableHours?: number;
@@ -81,6 +83,7 @@ export type WebIdea = {
   reason: string;
   dateText: string;
   eventDate?: string;
+  eventTime?: string;
   priceText: string;
   venue: string;
   address: string | null;

@@ -80,3 +80,25 @@ test('Discover requests retain the broader five-idea mode', () => {
   const selected = parseScoutRequest({ prompt: 'Find ideas for me', place: 'Toronto, Canada', currency: 'CAD', maxBudget: 100, maxDistanceKm: 25, occasion: 'discover' });
   assert.equal(selected.occasion, 'discover');
 });
+
+test('trip search requires a verified destination reference', () => {
+  const base = { prompt: 'Find events for a visit', place: 'Toronto, Canada', currency: 'CAD', maxBudget: 100, maxDistanceKm: 30, occasion: 'trip', routeDestination: 'Collingwood, Ontario, Canada' };
+  assert.throws(() => parseScoutRequest(base));
+  const trip = parseScoutRequest({ ...base, destinationId: 'a'.repeat(32) });
+  assert.equal(trip.occasion, 'trip');
+  assert.equal(trip.routeDestination, base.routeDestination);
+});
+
+test('bounded passed IDs and week search date are retained', () => {
+  const selected = parseScoutRequest({ prompt: 'Find more this week', place: 'Hamilton, Canada', currency: 'CAD', maxBudget: 100, maxDistanceKm: 30, occasion: 'week', localDate: '2026-11-26', excludedIds: ['event-1', 'event-1', '', ...Array.from({length:120}, (_,i)=>`event-${i+2}`)] });
+  assert.equal(selected.occasion, 'week');
+  assert.equal(selected.localDate, '2026-11-26');
+  assert.equal(selected.excludedIds.length, 100);
+  assert.equal(selected.excludedIds[0], 'event-1');
+});
+
+test('fresh Discover is an explicit bounded scout mode', () => {
+  const selected=parseScoutRequest({prompt:'Find fresh activities',place:'Hamilton, Canada',currency:'CAD',maxBudget:100,maxDistanceKm:30,occasion:'webDiscover',localDate:'2026-11-26'});
+  assert.equal(selected.occasion,'webDiscover');
+  assert.equal(selected.localDate,'2026-11-26');
+});

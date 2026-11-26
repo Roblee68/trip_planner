@@ -52,3 +52,25 @@ test('Discover keeps five distinct verified ideas while focused searches keep th
   assert.equal(eligibleWebIdeas({ ideas: items }, sources, { place: 'Toronto, Canada', occasion: 'discover' }).length, 5);
   assert.equal(eligibleWebIdeas({ ideas: items }, sources, { place: 'Toronto, Canada', occasion: 'any' }).length, 3);
 });
+
+test('Week web ideas require source-linked dates within seven days', () => {
+  const request = { place: 'Hamilton, Canada', occasion: 'week', localDate: '2026-11-26' };
+  const base = { title: 'Farmers market', summary: 'Browse local farms.', reason: 'Matches markets.', dateText: 'November 28', eventDate: '2026-11-28', priceText: '', venue: 'Market hall', address: null, sourceUrl: 'https://market.example/events' };
+  const events = [base, {...base,title:'Undated',eventDate:''}, {...base,title:'Next month',eventDate:'2026-12-12'}, {...base,title:'Yesterday',eventDate:'2026-11-25'}];
+  assert.deepEqual(eligibleWebIdeas({ideas:events},new Set([base.sourceUrl]),request).map(idea=>idea.title),['Farmers market']);
+});
+
+test('Week web ideas cap holiday events when Holiday events is off', () => {
+  const request = {place:'Hamilton, Canada',occasion:'week',localDate:'2026-11-26',topics:['Hiking','Markets']};
+  const base = {summary:'Community event.',reason:'Local activity.',dateText:'November 28',eventDate:'2026-11-28',priceText:'',venue:'Town hall',address:null};
+  const items = [{...base,title:'Christmas lights',sourceUrl:'https://events.example/lights'}, {...base,title:'Tree lighting',sourceUrl:'https://events.example/tree'}, {...base,title:'Forest hike',sourceUrl:'https://events.example/hike'}];
+  const result=eligibleWebIdeas({ideas:items},new Set(items.map(item=>item.sourceUrl)),request);
+  assert.deepEqual(result.map(item=>item.title),['Christmas lights','Forest hike']);
+});
+
+test('fresh Discover filters passed titles and past events', () => {
+  const request={place:'Hamilton, Canada',occasion:'webDiscover',localDate:'2026-11-26',topics:[],excludedTitles:['Light Up Westdale 2026']};
+  const base={summary:'A local outing.',reason:'Matches interests.',dateText:'November 28',eventDate:'2026-11-28',priceText:'',venue:'Local venue',address:null};
+  const items=[{...base,title:'Light Up Westdale 2026',sourceUrl:'https://venue.example/light'}, {...base,title:'Past event',eventDate:'2026-11-20',sourceUrl:'https://venue.example/past'}, {...base,title:'Forest walk',sourceUrl:'https://venue.example/forest'}];
+  assert.deepEqual(eligibleWebIdeas({ideas:items},new Set(items.map(item=>item.sourceUrl)),request).map(item=>item.title),['Forest walk']);
+});
